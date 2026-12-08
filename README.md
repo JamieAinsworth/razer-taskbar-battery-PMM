@@ -26,8 +26,20 @@ Close Synapse if the mouse does not respond (it may hold the interface). Right-c
 | `curve` | Optional extra piecewise-linear `[percent, displayed%]` remap applied after scaling (default `[[0,0],[8,0],[100,100]]`: 0% at or below 8% reported), for fine tuning from your logs. If scaling is off and `curve` is empty, a reserve is derived from the capacity ratio. |
 | `smoothingAlpha` | EMA smoothing 0–1; the display also never rises while discharging (until a recharge jump). |
 | `stockRuntimeHours` | Hours the stock cell lasts; if > 0 the tooltip shows an estimate scaled by `mod/stock`. |
-| `pollSeconds` | Poll interval (min 5). |
+| `pollSeconds` | Default poll interval (min 5). |
+| `pollRules` | Per-app intervals, see below. |
 | `logCsv` | Appends `battery-log.csv` (time, raw %, shown %, charging) so you can find where the mouse actually dies and edit `curve` to match. Use "Reload settings" after editing. |
+
+### Focus-aware polling
+The tray checks the focused window's process every 2 seconds and uses the first matching rule's interval, otherwise `pollSeconds`. Use a long interval for games to keep HID traffic off the mouse during play, or a short one for apps where you want fresher readings. `process` is the exe name without path (case-insensitive, `.exe` optional, `*` wildcards allowed; check Task Manager > Details). Minimum 5 seconds. Editing `settings.json` is picked up automatically within a couple of seconds.
+
+```json
+"PollSeconds": 60,
+"PollRules": [
+  { "Process": "cs2", "PollSeconds": 600 },
+  { "Process": "VALORANT*", "PollSeconds": 600 }
+]
+```
 
 This is a heuristic: the firmware percentage is built for the stock cell and no voltage is available, so tune `curve` from your own discharge logs.
 
@@ -35,3 +47,5 @@ Why scaling is off by default: Razer firmware most likely derives % from cell vo
 
 ## Not verified (no mouse available)
 HidSharp enumeration/feature-report behavior on Windows, real readings, whether Windows exposes the control interface, and the default curve's accuracy. Build and unit tests (protocol framing, calibration) pass.
+
+> **Wireless note:** if the mouse is asleep or out of range the dongle answers with status 0x04; the tray keeps the last value, shows "mouse asleep" in the tooltip and retries within ~15 s. Move the mouse to wake it. Real wireless readings were not verified on hardware.

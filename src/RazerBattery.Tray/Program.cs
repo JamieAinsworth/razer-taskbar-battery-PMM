@@ -19,6 +19,11 @@ internal static class Program
     }
 }
 
+internal static class StringExtensions
+{
+    public static string Truncate(this string s, int max) => s.Length > max ? s[..max] : s;
+}
+
 internal sealed class TrayApp : IDisposable
 {
     private static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
@@ -32,8 +37,38 @@ internal sealed class TrayApp : IDisposable
     private BatteryCalibrator _calibrator;
     private Icon? _currentIcon;
 
-    // Single place that decides the next poll delay, so it can later be made dynamic (e.g. per focused app).
-    private Func<TimeSpan> PollInterval => () => TimeSpan.FromSeconds(Math.Max(5, _settings.PollSeconds));
+    private DateTime _lastPoll = DateTime.MinValue;
+    private string? _lastText;
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+    private static string? ForegroundProcessName()
+    {
+        try
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+            if (pid == 0) return null;
+            using var p = Process.GetProcessById((int)pid);
+            return p.ProcessName;
+        }
+        catch { return null; }
+    }
+
+    // Re-evaluated every tick, so focus changes and settings reloads take effect without a restart.
+    private void Tick()
+    {
+        try
+        {
+            var stamp = File.GetLastWriteTimeUtc(SettingsPath);
+            if (stamp != _settingsStamp) { _settingsStamp = stamp; Reload(); return; }
+        }
+        catch { /* file mid-write or invalid JSON; keep current settings and retry next tick */ }
+        var interval = PollIntervals.Resolve(_settings, ForegroundProcessName());
+        if (DateTime.Now - _lastPoll >= interval) Poll();
+    }
+
+    private DateTime _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath);
 
     public TrayApp()
     {
@@ -51,7 +86,9 @@ internal sealed class TrayApp : IDisposable
         menu.Items.Add("Exit", null, (_, _) => Application.Exit());
         _icon.ContextMenuStrip = menu;
 
-        _timer.Tick += (_, _) => Poll();
+        _timer.Interval = 2000;
+        _timer.Tick += (_, _) => Tick();
+        _timer.Start();
         Poll();
     }
 
@@ -64,7 +101,7 @@ internal sealed class TrayApp : IDisposable
 
     private void Poll()
     {
-        _timer.Stop();
+        _lastPoll = DateTime.Now;
         try
         {
             using var transport = HidSharpTransport.TryOpen(out var failure);
@@ -76,17 +113,20 @@ internal sealed class TrayApp : IDisposable
                 + (result.Charging ? ", charging" : "")
                 + (result.Remaining is { } r ? $", ~{(int)r.TotalHours}h {r.Minutes}m left" : "");
             Show(result.Percent.ToString("0"), ColorFor(result), text);
+            _lastText = text;
             if (_settings.LogCsv)
                 File.AppendAllText(LogPath, $"{DateTime.Now:o},{reading.RawPercent:0.0},{result.Percent:0},{reading.Charging}\n");
+        }
+        catch (MouseUnreachableException ex)
+        {
+            // Keep the last known value on the icon, and retry sooner than the normal interval.
+            var interval = PollIntervals.Resolve(_settings, ForegroundProcessName());
+            if (interval.TotalSeconds > 15) _lastPoll = DateTime.Now - interval + TimeSpan.FromSeconds(15);
+            _icon.Text = (_lastText is null ? ex.Message : $"{_lastText} - mouse asleep").Truncate(127);
         }
         catch (Exception ex)
         {
             Show("!", Color.Gray, $"Battery read failed: {ex.Message}");
-        }
-        finally
-        {
-            _timer.Interval = (int)PollInterval().TotalMilliseconds;
-            _timer.Start();
         }
     }
 

@@ -48,6 +48,14 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void NoResponseStatus_ThrowsMouseUnreachable()
+    {
+        var t = new FakeTransport();
+        t.Replies.Enqueue(Response(0x04, 0x07, 0x80, 0, 0));
+        Assert.Throws<MouseUnreachableException>(() => new RazerV4Client(t, busyDelay: TimeSpan.Zero).ReadBattery());
+    }
+
+    [Fact]
     public void BadCrc_Throws()
     {
         var r = Response(0x02, 0x07, 0x80, 0, 1);
@@ -135,4 +143,46 @@ public class CalibrationTests
         Assert.Equal(100, c.Update(new BatteryReading(80, false)).Percent);
         Assert.Equal(50, new BatteryCalibrator(s).Update(new BatteryReading(40, false)).Percent);
     }
+}
+
+public class PollRuleTests
+{
+    private static AppSettings Settings() => new()
+    {
+        PollSeconds = 60,
+        PollRules = new()
+        {
+            new PollRule { Process = "cs2.exe", PollSeconds = 300 },
+            new PollRule { Process = "VALORANT*", PollSeconds = 600 },
+            new PollRule { Process = "*", PollSeconds = 1 },
+        },
+    };
+
+    [Theory]
+    [InlineData("cs2", true)]
+    [InlineData("CS2.EXE", true)]
+    [InlineData("cs20", false)]
+    public void ExactMatch_IgnoresCaseAndExe(string name, bool expected) =>
+        Assert.Equal(expected, PollIntervals.Matches("cs2.exe", name));
+
+    [Theory]
+    [InlineData("VALORANT-Win64-Shipping", true)]
+    [InlineData("MyVALORANT", false)]
+    public void Wildcard_MatchesPrefix(string name, bool expected) =>
+        Assert.Equal(expected, PollIntervals.Matches("VALORANT*", name));
+
+    [Fact]
+    public void Resolve_FirstMatchWins_ElseDefault()
+    {
+        var s = Settings();
+        Assert.Equal(TimeSpan.FromSeconds(300), PollIntervals.Resolve(s, "cs2"));
+        Assert.Equal(TimeSpan.FromSeconds(600), PollIntervals.Resolve(s, "VALORANT-Win64-Shipping"));
+        s.PollRules.RemoveAt(2);
+        Assert.Equal(TimeSpan.FromSeconds(60), PollIntervals.Resolve(s, "notepad"));
+        Assert.Equal(TimeSpan.FromSeconds(60), PollIntervals.Resolve(s, null));
+    }
+
+    [Fact]
+    public void Resolve_EnforcesMinimum() =>
+        Assert.Equal(TimeSpan.FromSeconds(5), PollIntervals.Resolve(Settings(), "anything"));
 }

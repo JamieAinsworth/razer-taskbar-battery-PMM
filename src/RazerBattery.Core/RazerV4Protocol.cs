@@ -39,7 +39,7 @@ public static class RazerV4Protocol
         return report;
     }
 
-    public enum ResponseStatus { Busy, Ok, Rejected }
+    public enum ResponseStatus { Busy, Ok, Rejected, NoResponse }
 
     /// <summary>Validates a response and extracts its argument bytes.</summary>
     public static ResponseStatus ParseResponse(byte[] response, byte commandClass, byte commandId, out byte[] data)
@@ -58,6 +58,8 @@ public static class RazerV4Protocol
                 return ResponseStatus.Ok;
             case 0x01:
                 return ResponseStatus.Busy;
+            case 0x04:
+                return ResponseStatus.NoResponse;
             default:
                 return ResponseStatus.Rejected;
         }
@@ -72,6 +74,11 @@ public interface IRazerTransport : IDisposable
 {
     void Send(byte[] report);
     byte[] Receive();
+}
+
+public sealed class MouseUnreachableException : Exception
+{
+    public MouseUnreachableException() : base("Mouse not responding (asleep or out of range)") { }
 }
 
 public sealed record BatteryReading(double RawPercent, bool Charging);
@@ -104,6 +111,8 @@ public sealed class RazerV4Client
         {
             var status = RazerV4Protocol.ParseResponse(_transport.Receive(), commandClass, commandId, out var data);
             if (status == RazerV4Protocol.ResponseStatus.Ok) return data;
+            if (status == RazerV4Protocol.ResponseStatus.NoResponse)
+                throw new MouseUnreachableException();
             if (status == RazerV4Protocol.ResponseStatus.Rejected)
                 throw new InvalidOperationException($"Mouse rejected command {commandClass:X2}/{commandId:X2}.");
             if (_busyDelay > TimeSpan.Zero) Thread.Sleep(_busyDelay);
