@@ -197,7 +197,7 @@ internal sealed class TrayApp : IDisposable
 
     private void SyncMouseRate(string? focusedProcess)
     {
-        if (DateTime.Now < _nextRateAttempt) return;
+        if (DateTime.Now < _nextRateAttempt || _polling) return;
         if (_currentHz is not null)
         {
             var wanted = WantedRate(focusedProcess);
@@ -231,36 +231,52 @@ internal sealed class TrayApp : IDisposable
         Poll();
     }
 
+    private bool _polling;
+
+    // The HID read can take seconds, so it runs off the UI thread and the result is applied back on it.
     private void Poll()
     {
+        if (_polling) return;
+        _polling = true;
         _lastPoll = DateTime.Now;
-        try
+        var ui = SynchronizationContext.Current;
+        Task.Run(() =>
         {
-            using var transport = HidSharpTransport.TryOpen(out var failure);
-            if (transport is null) { Show("--", Color.Gray, failure ?? "Mouse not found"); return; }
+            BatteryReading? reading = null;
+            Exception? error = null;
+            string? notFound = null;
+            try
+            {
+                using var transport = HidSharpTransport.TryOpen(out var failure);
+                if (transport is null) notFound = failure ?? "Mouse not found";
+                else reading = new RazerV4Client(transport).ReadBattery();
+            }
+            catch (Exception ex) { error = ex; }
+            ui!.Post(_ => { _polling = false; ApplyPoll(reading, error, notFound); }, null);
+        });
+    }
 
-            var reading = new RazerV4Client(transport).ReadBattery();
-            var result = _calibrator.Update(reading);
-            var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
-            Show(result.Percent.ToString("0"), ColorFor(result), text);
-            _lastText = text;
-            _lastResult = result;
-            _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
-            if (_settings.LogCsv)
-                File.AppendAllText(LogPath, $"{DateTime.Now:o},{reading.RawPercent:0.0},{result.Percent:0},{reading.Charging}\n");
-        }
-        catch (MouseUnreachableException ex)
+    private void ApplyPoll(BatteryReading? reading, Exception? error, string? notFound)
+    {
+        if (notFound is not null) { Show("--", Color.Gray, notFound); return; }
+        if (error is MouseUnreachableException ex)
         {
             // Keep the last known value on the icon and retry sooner than the normal interval.
             _lastPoll = DateTime.Now - TimeSpan.FromSeconds(Math.Max(5, _settings.PollSeconds)) + TimeSpan.FromSeconds(15);
             _icon.Text = (_lastText is null ? ex.Message : $"{_lastText} - mouse asleep").Truncate(127);
+            return;
         }
-        catch (Exception ex)
-        {
-            Show("!", Color.Gray, $"Battery read failed: {ex.Message}");
-        }
-    }
+        if (error is not null || reading is null) { Show("!", Color.Gray, $"Battery read failed: {error?.Message}"); return; }
 
+        var result = _calibrator.Update(reading);
+        var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
+        Show(result.Percent.ToString("0"), ColorFor(result), text);
+        _lastText = text;
+        _lastResult = result;
+        _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
+        if (_settings.LogCsv)
+            File.AppendAllText(LogPath, $"{DateTime.Now:o},{reading.RawPercent:0.0},{result.Percent:0},{reading.Charging}\n");
+    }
     private static Color ColorFor(CalibratedBattery b) =>
         b.Charging ? Color.DodgerBlue : b.Percent <= 15 ? Color.IndianRed : b.Percent <= 35 ? Color.Orange : Color.LimeGreen;
 
