@@ -7,7 +7,7 @@ internal sealed class FlyoutForm : Form
 {
     private readonly Label _percent;
     private readonly Label _state;
-    private readonly Label _detail;
+    private readonly ToolTip _tip = new() { InitialDelay = 150 };
     private readonly Label _status;
     private readonly BatteryBar _bar = new() { Dock = DockStyle.Top };
     private readonly Dictionary<int, FluentButton> _buttons = new();
@@ -41,7 +41,6 @@ internal sealed class FlyoutForm : Form
 
         _percent = Make("--", Theme.Fg, Theme.Display(32));
         _state = Make("", Theme.Sub);
-        _detail = Make("", Theme.Sub, Theme.Text(9f));
         _status = Make("", Theme.Bad, Theme.Text(9f), S(8));
         _bar.Width = width;
         _bar.Margin = new Padding(0, S(8), 0, S(8));
@@ -52,7 +51,6 @@ internal sealed class FlyoutForm : Form
         panel.Controls.Add(_percent);
         panel.Controls.Add(_state);
         panel.Controls.Add(_bar);
-        panel.Controls.Add(_detail);
 
         panel.Controls.Add(Make("Mouse polling rate (Hz)", Theme.Fg, Theme.Text(10f, FontStyle.Bold), S(20)));
         var row = new TableLayoutPanel
@@ -112,14 +110,14 @@ internal sealed class FlyoutForm : Form
     {
         _percent.Text = battery is null ? "--" : $"{battery.Percent:0}%";
         _state.Text = battery is null ? "" : battery.Charging ? "Charging" : "";
-        _detail.Text = battery?.Detail() ?? "No reading yet";
+        _tip.SetToolTip(_percent, battery?.Detail() ?? "No reading yet");
         _bar.Percent = battery?.Percent ?? 0;
         _bar.Fill = battery is null ? Theme.Sub : battery.Charging ? Theme.Accent
             : battery.Percent <= 15 ? Theme.Bad : battery.Percent <= 35 ? Theme.Warn : Theme.Good;
         _bar.Invalidate();
         foreach (var (hz, b) in _buttons) b.SetSelected(hz == currentHz);
         _status.Text = rateError is null ? "" : $"Rate error: {rateError}";
-        foreach (var l in new[] { _percent, _state, _detail, _status }) Fit(l);
+        foreach (var l in new[] { _percent, _state, _status }) Fit(l);
     }
 
     /// <summary>Bottom-right of the working area, i.e. just above the taskbar like Windows' own flyouts.</summary>

@@ -286,7 +286,7 @@ internal sealed class TrayApp : IDisposable
             // Battery glyph: outline + terminal cap, filled in proportion to the level, number on top.
             var level = int.TryParse(label, out var pct) ? Math.Clamp(pct, 0, 100) / 100f : 0f;
             using var outline = new Pen(Color.White, 2f);
-            using var fill = new SolidBrush(color);
+            using var fill = new SolidBrush(Color.FromArgb(235, 235, 235));
             g.FillRectangle(Brushes.White, 12, 1, 8, 4);
             var body = new Rectangle(7, 4, 18, 26);
             var inner = body.Height - 3;
