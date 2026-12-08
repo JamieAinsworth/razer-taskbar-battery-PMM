@@ -1,0 +1,138 @@
+using RazerBattery.Core;
+using Xunit;
+
+namespace RazerBattery.Tests;
+
+public class ProtocolTests
+{
+    [Fact]
+    public void BuildReport_LaysOutHeaderAndCrc()
+    {
+        var r = RazerV4Protocol.BuildReport(0x07, 0x80, 2, new byte[] { 0, 0 });
+        Assert.Equal(90, r.Length);
+        Assert.Equal(0x1F, r[1]);
+        Assert.Equal(2, r[5]);
+        Assert.Equal(0x07, r[6]);
+        Assert.Equal(0x80, r[7]);
+        Assert.Equal(2 ^ 0x07 ^ 0x80, r[88]); // CRC covers bytes 2..87 only
+    }
+
+    private static byte[] Response(byte status, byte cls, byte id, params byte[] data)
+    {
+        var r = new byte[90];
+        r[0] = status; r[5] = (byte)data.Length; r[6] = cls; r[7] = id;
+        data.CopyTo(r, 8);
+        r[88] = RazerV4Protocol.Crc(r);
+        return r;
+    }
+
+    private sealed class FakeTransport : IRazerTransport
+    {
+        public Queue<byte[]> Replies = new();
+        public int Sent;
+        public void Send(byte[] report) => Sent++;
+        public byte[] Receive() => Replies.Dequeue();
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void ReadBattery_RetriesWhileBusyAndScalesByte()
+    {
+        var t = new FakeTransport();
+        t.Replies.Enqueue(Response(0x01, 0x07, 0x80));
+        t.Replies.Enqueue(Response(0x02, 0x07, 0x80, 0, 128));
+        t.Replies.Enqueue(Response(0x02, 0x07, 0x84, 0, 1));
+        var reading = new RazerV4Client(t, busyDelay: TimeSpan.Zero).ReadBattery();
+        Assert.Equal(128 * 100 / 255.0, reading.RawPercent, 3);
+        Assert.True(reading.Charging);
+    }
+
+    [Fact]
+    public void BadCrc_Throws()
+    {
+        var r = Response(0x02, 0x07, 0x80, 0, 1);
+        r[88] ^= 0xFF;
+        Assert.Throws<InvalidDataException>(() => RazerV4Protocol.ParseResponse(r, 0x07, 0x80, out _));
+    }
+}
+
+public class CalibrationTests
+{
+    private static AppSettings NoSmoothing() => new() { SmoothingAlpha = 1, ScaleToCapacity = false, Curve = new() { new[] { 0.0, 0.0 }, new[] { 8.0, 0.0 }, new[] { 100.0, 100.0 } } };
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(8, 0)]
+    [InlineData(54, 50)]
+    [InlineData(100, 100)]
+    public void CurveOnly_MapsReportedPercent(double reported, double expected)
+    {
+        var c = new BatteryCalibrator(NoSmoothing());
+        Assert.Equal(expected, c.Update(new BatteryReading(reported, false)).Percent);
+    }
+
+    [Fact]
+    public void CustomCurve_Interpolates()
+    {
+        var s = NoSmoothing();
+        s.Curve = new() { new[] { 0.0, 0.0 }, new[] { 50.0, 25.0 }, new[] { 100.0, 100.0 } };
+        var c = new BatteryCalibrator(s);
+        Assert.Equal(62, c.Update(new BatteryReading(75, false)).Percent); // 25 + 0.5 * 75
+    }
+
+    [Fact]
+    public void EmptyCurve_FallsBackToCapacityDerivedReserve()
+    {
+        var s = NoSmoothing();
+        s.Curve = null; s.StockCapacityMah = 300; s.ModCapacityMah = 150;
+        var c = new BatteryCalibrator(s);
+        Assert.Equal(0, c.Update(new BatteryReading(10, false)).Percent); // reserve = 10%
+        Assert.Equal(100, new BatteryCalibrator(s).Update(new BatteryReading(100, false)).Percent);
+    }
+
+    [Fact]
+    public void Discharging_DoesNotClimbSlightly_ButAcceptsRecharge()
+    {
+        var c = new BatteryCalibrator(NoSmoothing());
+        Assert.Equal(50, c.Update(new BatteryReading(54, false)).Percent);
+        Assert.Equal(50, c.Update(new BatteryReading(58, false)).Percent);
+        Assert.Equal(89, c.Update(new BatteryReading(90, false)).Percent);
+    }
+
+    [Fact]
+    public void Smoothing_MovesPartwayToNewValue()
+    {
+        var c = new BatteryCalibrator(new AppSettings { SmoothingAlpha = 0.5, ScaleToCapacity = false, Curve = new() { new[] { 0.0, 0.0 }, new[] { 100.0, 100.0 } } });
+        c.Update(new BatteryReading(100, false));
+        Assert.Equal(80, c.Update(new BatteryReading(60, false)).Percent);
+    }
+
+    [Fact]
+    public void RuntimeEstimate_ScalesWithCapacityRatio()
+    {
+        var s = NoSmoothing();
+        s.StockRuntimeHours = 100; s.StockCapacityMah = 500; s.ModCapacityMah = 150;
+        var r = new BatteryCalibrator(s).Update(new BatteryReading(100, false)).Remaining;
+        Assert.Equal(30, r!.Value.TotalHours, 3);
+    }
+
+    [Theory]
+    [InlineData(100, 100)]
+    [InlineData(90, 79)]   // 10 points lost on 320 mAh = 21.3% of 150 mAh
+    [InlineData(53.1, 0)]  // floor
+    [InlineData(10, 0)]
+    public void CapacityScaling_ScalesDrainByStockOverMod(double reported, double expected)
+    {
+        var c = new BatteryCalibrator(new AppSettings { SmoothingAlpha = 1, ScaleToCapacity = true, Curve = null });
+        Assert.Equal(expected, c.Update(new BatteryReading(reported, false)).Percent);
+    }
+
+    [Fact]
+    public void FullAtReportedPercent_MapsCellFullTo100()
+    {
+        var s = new AppSettings { SmoothingAlpha = 1, FullAtReportedPercent = 80, Curve = new() { new[] { 0.0, 0.0 }, new[] { 100.0, 100.0 } } };
+        var c = new BatteryCalibrator(s);
+        Assert.Equal(100, c.Update(new BatteryReading(80, false)).Percent);
+        Assert.Equal(50, new BatteryCalibrator(s).Update(new BatteryReading(40, false)).Percent);
+    }
+}

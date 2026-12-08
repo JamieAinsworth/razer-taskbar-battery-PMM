@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RazerBattery.Core/RazerBattery.Core.csproj" />
+    <Project Path="src/RazerBattery.Tray/RazerBattery.Tray.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RazerBattery.Tests/RazerBattery.Tests.csproj" />
+  </Folder>
+</Solution>
