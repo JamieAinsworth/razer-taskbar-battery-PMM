@@ -58,3 +58,8 @@ Why scaling is off by default: Razer firmware most likely derives % from cell vo
 HidSharp enumeration/feature-report behavior on Windows, real readings, whether Windows exposes the control interface, and the default curve's accuracy. Build and unit tests (protocol framing, calibration, polling-rate commands and rules) pass. Setting the polling rate on a real Viper V4 Pro (wired vs. dongle, and whether 8000 Hz is accepted on the dongle) is unverified.
 
 > **Wireless note:** if the mouse is asleep or out of range the dongle answers with status 0x04; the tray keeps the last value, shows "mouse asleep" in the tooltip and retries within ~15 s. Move the mouse to wake it. Real wireless readings were not verified on hardware.
+
+## Look and feel
+
+The flyout and game picker follow the Windows light/dark setting with Windows 11 styling: rounded controls, a battery bar, and a segmented 1000/2000/4000/8000 Hz selector. `RazerBattery.Tray.exe --snapshot <dir>` renders both windows to PNGs for visual checks.
+

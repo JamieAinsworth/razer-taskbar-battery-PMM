@@ -9,8 +9,21 @@ namespace RazerBattery.Tray;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--snapshot")
+        {
+            ApplicationConfiguration.Initialize();
+            var f = new FlyoutForm(_ => { }, () => { });
+            f.UpdateState(new CalibratedBattery(67, 100, false, TimeSpan.FromMinutes(95)), 4000, null);
+            f.Show(); Application.DoEvents();
+            using (var bmp = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height)); bmp.Save(args[1] + "\\fly.png"); }
+            var s = new AppSettings(); s.MouseRateRules.Add(new MouseRateRule { Process = "cs2", Hz = 8000 });
+            var r = new RulesForm(s, () => { });
+            r.Show(); Application.DoEvents();
+            using (var bmp = new Bitmap(r.Width, r.Height)) { r.DrawToBitmap(bmp, new Rectangle(0, 0, r.Width, r.Height)); bmp.Save(args[1] + "\\rules.png"); }
+            return;
+        }
         using var mutex = new Mutex(true, "RazerBatteryTray.SingleInstance", out var isNew);
         if (!isNew) return;
         ApplicationConfiguration.Initialize();
