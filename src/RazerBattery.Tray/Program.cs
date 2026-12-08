@@ -27,6 +27,11 @@ internal static class Program
         using var mutex = new Mutex(true, "RazerBatteryTray.SingleInstance", out var isNew);
         if (!isNew) return;
         ApplicationConfiguration.Initialize();
+        // A stray exception must not silently take the tray icon away; log it and keep running.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => TrayApp.WriteDiag("UI exception: " + e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => TrayApp.WriteDiag("FATAL: " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { TrayApp.WriteDiag("Task exception: " + e.Exception); e.SetObserved(); };
         using var app = new TrayApp();
         Application.Run();
     }
@@ -47,7 +52,7 @@ internal sealed class TrayApp : IDisposable
     private readonly RazerSession _session;
 
     // Underlying HID errors (with HRESULT) for diagnosing intermittent link problems; trimmed when large.
-    private static void WriteDiag(string message)
+    internal static void WriteDiag(string message)
     {
         try
         {
