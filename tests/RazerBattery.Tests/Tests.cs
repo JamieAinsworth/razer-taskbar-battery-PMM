@@ -183,6 +183,19 @@ public class PollRuleTests
     }
 
     [Fact]
+    public void ChangingDefault_AffectsOnlyUnmatched_AndSurvivesSave()
+    {
+        var s = Settings();
+        s.PollSeconds = 10;
+        s.PollRules.RemoveAt(2); = Path.GetTempFileName();
+        s.Save(path);
+        var loaded = AppSettings.Load(path);
+        File.Delete(path);
+        Assert.Equal(TimeSpan.FromSeconds(300), PollIntervals.Resolve(loaded, "cs2"));
+        Assert.Equal(TimeSpan.FromSeconds(10), PollIntervals.Resolve(loaded, "notepad"));
+    }
+
+    [Fact]
     public void Resolve_EnforcesMinimum() =>
         Assert.Equal(TimeSpan.FromSeconds(5), PollIntervals.Resolve(Settings(), "anything"));
 }

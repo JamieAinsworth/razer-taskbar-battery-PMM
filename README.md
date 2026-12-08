@@ -31,7 +31,7 @@ Close Synapse if the mouse does not respond (it may hold the interface). Right-c
 | `logCsv` | Appends `battery-log.csv` (time, raw %, shown %, charging) so you can find where the mouse actually dies and edit `curve` to match. Use "Reload settings" after editing. |
 
 ### Focus-aware polling
-The tray checks the focused window's process every 2 seconds and uses the first matching rule's interval, otherwise `pollSeconds`. Use a long interval for games to keep HID traffic off the mouse during play, or a short one for apps where you want fresher readings. `process` is the exe name without path (case-insensitive, `.exe` optional, `*` wildcards allowed; check Task Manager > Details). Minimum 5 seconds. Editing `settings.json` is picked up automatically within a couple of seconds.
+The tray checks the focused window's process every 2 seconds and uses the first matching rule's interval, otherwise the default `pollSeconds`. You can change that default from the tray menu (**Default poll interval** → 5 s … 10 min); it is saved to `settings.json` and applied immediately. Game rules always override the menu value while the matching process is focused; the menu never edits `PollRules`. Use a long interval for games to keep HID traffic off the mouse during play, or a short one for apps where you want fresher readings. `process` is the exe name without path (case-insensitive, `.exe` optional, `*` wildcards allowed; check Task Manager > Details). Minimum 5 seconds. Editing `settings.json` is picked up automatically within a couple of seconds.
 
 ```json
 "PollSeconds": 60,

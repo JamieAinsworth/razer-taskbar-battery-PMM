@@ -77,6 +77,7 @@ internal sealed class TrayApp : IDisposable
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Refresh now", null, (_, _) => Poll());
+        BuildIntervalMenu(menu);
         menu.Items.Add("Edit settings.json", null, (_, _) => Process.Start(new ProcessStartInfo(SettingsPath) { UseShellExecute = true }));
         menu.Items.Add("Reload settings", null, (_, _) => Reload());
         _startup.Checked = IsStartupEnabled();
@@ -92,10 +93,46 @@ internal sealed class TrayApp : IDisposable
         Poll();
     }
 
+    private static readonly int[] IntervalPresets = { 5, 10, 30, 60, 120, 300, 600 };
+    private readonly ToolStripMenuItem _intervalMenu = new("Default poll interval");
+
+    private void BuildIntervalMenu(ContextMenuStrip menu)
+    {
+        foreach (var s in IntervalPresets)
+        {
+            var seconds = s;
+            var item = new ToolStripMenuItem(seconds < 60 ? $"{seconds} seconds" : $"{seconds / 60} min") { Tag = seconds };
+            item.Click += (_, _) => SetDefaultInterval(seconds);
+            _intervalMenu.DropDownItems.Add(item);
+        }
+        _intervalMenu.DropDownItems.Add(new ToolStripSeparator());
+        _intervalMenu.DropDownItems.Add(new ToolStripMenuItem("Game rules still override this") { Enabled = false });
+        _intervalMenu.DropDownOpening += (_, _) => RefreshIntervalChecks();
+        menu.Items.Add(_intervalMenu);
+        RefreshIntervalChecks();
+    }
+
+    private void RefreshIntervalChecks()
+    {
+        foreach (var i in _intervalMenu.DropDownItems.OfType<ToolStripMenuItem>())
+            i.Checked = i.Tag is int s && s == _settings.PollSeconds;
+        _intervalMenu.Text = $"Default poll interval ({_settings.PollSeconds}s)";
+    }
+
+    private void SetDefaultInterval(int seconds)
+    {
+        _settings.PollSeconds = seconds;
+        _settings.Save(SettingsPath);
+        _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath);
+        RefreshIntervalChecks();
+        _lastPoll = DateTime.Now;
+    }
+
     private void Reload()
     {
         _settings = AppSettings.Load(SettingsPath);
         _calibrator = new BatteryCalibrator(_settings);
+        RefreshIntervalChecks();
         Poll();
     }
 
