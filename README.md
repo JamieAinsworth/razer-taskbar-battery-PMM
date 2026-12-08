@@ -26,26 +26,29 @@ Close Synapse if the mouse does not respond (it may hold the interface). Right-c
 | `curve` | Optional extra piecewise-linear `[percent, displayed%]` remap applied after scaling (default `[[0,0],[8,0],[100,100]]`: 0% at or below 8% reported), for fine tuning from your logs. If scaling is off and `curve` is empty, a reserve is derived from the capacity ratio. |
 | `smoothingAlpha` | EMA smoothing 0–1; the display also never rises while discharging (until a recharge jump). |
 | `stockRuntimeHours` | Hours the stock cell lasts; if > 0 the tooltip shows an estimate scaled by `mod/stock`. |
-| `pollSeconds` | Default poll interval (min 5). |
-| `pollRules` | Per-app intervals, see below. |
+| `pollSeconds` | How often the battery is read (min 5). |
+| `mousePollingHz` | Default mouse polling rate (1000/2000/4000/8000, also 125/500). `null` = restore the rate the mouse had at startup. Set from the tray menu too. |
+| `mouseRateRules` | Per-game mouse polling rates, see below. |
 | `logCsv` | Appends `battery-log.csv` (time, raw %, shown %, charging) so you can find where the mouse actually dies and edit `curve` to match. Use "Reload settings" after editing. |
 
-### Focus-aware polling
-The tray checks the focused window's process every 2 seconds and uses the first matching rule's interval, otherwise the default `pollSeconds`. You can change that default from the tray menu (**Default poll interval** → 5 s … 10 min); it is saved to `settings.json` and applied immediately. Game rules always override the menu value while the matching process is focused; the menu never edits `PollRules`. Use a long interval for games to keep HID traffic off the mouse during play, or a short one for apps where you want fresher readings. `process` is the exe name without path (case-insensitive, `.exe` optional, `*` wildcards allowed; check Task Manager > Details). Minimum 5 seconds. Editing `settings.json` is picked up automatically within a couple of seconds.
+### Mouse polling rate (manual + focus-aware)
+Tray menu **Mouse polling rate** lists 1000 / 2000 / 4000 / 8000 Hz with the mouse's current rate checked (read from the mouse at startup). Picking one sets it immediately and saves it as `MousePollingHz`, the default. `MouseRateRules` map game processes to a rate that applies while that process is focused (first match wins), so a listed game overrides the menu choice only while it has focus; switching away returns to the default. The focused window is checked every 2 s and `settings.json` edits are picked up live. `Process` is the exe name without path (case-insensitive, `.exe` optional, `*` wildcards; see Task Manager > Details). The mouse is only contacted when the wanted rate differs from the current one; on failure (asleep, out of range, Synapse busy) the error shows in the menu and it retries every 15 s.
 
 ```json
-"PollSeconds": 60,
-"PollRules": [
-  { "Process": "cs2", "PollSeconds": 600 },
-  { "Process": "VALORANT*", "PollSeconds": 600 }
+"MousePollingHz": 1000,
+"MouseRateRules": [
+  { "Process": "cs2", "Hz": 8000 },
+  { "Process": "VALORANT*", "Hz": 4000 }
 ]
 ```
+
+Protocol (from OpenMouse): read = class `0x00` id `0xC0` (arg `01`, response byte 1 is the code), set = class `0x00` id `0x40` args `01 <code>`; codes 1000=`08`, 2000=`04`, 4000=`02`, 8000=`01`. The app reads the rate back after setting it to verify.
 
 This is a heuristic: the firmware percentage is built for the stock cell and no voltage is available, so tune `curve` from your own discharge logs.
 
 Why scaling is off by default: Razer firmware most likely derives % from cell voltage, which is already independent of capacity, so scaling by 320/150 made the display read far too low (62% reported showed ~20%). Enable it only if your discharge logs show the reported % really drains against 320 mAh.
 
 ## Not verified (no mouse available)
-HidSharp enumeration/feature-report behavior on Windows, real readings, whether Windows exposes the control interface, and the default curve's accuracy. Build and unit tests (protocol framing, calibration) pass.
+HidSharp enumeration/feature-report behavior on Windows, real readings, whether Windows exposes the control interface, and the default curve's accuracy. Build and unit tests (protocol framing, calibration, polling-rate commands and rules) pass. Setting the polling rate on a real Viper V4 Pro (wired vs. dongle, and whether 8000 Hz is accepted on the dongle) is unverified.
 
 > **Wireless note:** if the mouse is asleep or out of range the dongle answers with status 0x04; the tray keeps the last value, shows "mouse asleep" in the tooltip and retries within ~15 s. Move the mouse to wake it. Real wireless readings were not verified on hardware.

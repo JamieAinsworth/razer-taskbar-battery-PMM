@@ -64,8 +64,8 @@ internal sealed class TrayApp : IDisposable
             if (stamp != _settingsStamp) { _settingsStamp = stamp; Reload(); return; }
         }
         catch { /* file mid-write or invalid JSON; keep current settings and retry next tick */ }
-        var interval = PollIntervals.Resolve(_settings, ForegroundProcessName());
-        if (DateTime.Now - _lastPoll >= interval) Poll();
+        SyncMouseRate(ForegroundProcessName());
+        if (DateTime.Now - _lastPoll >= TimeSpan.FromSeconds(Math.Max(5, _settings.PollSeconds))) Poll();
     }
 
     private DateTime _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath);
@@ -77,7 +77,7 @@ internal sealed class TrayApp : IDisposable
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Refresh now", null, (_, _) => Poll());
-        BuildIntervalMenu(menu);
+        BuildRateMenu(menu);
         menu.Items.Add("Edit settings.json", null, (_, _) => Process.Start(new ProcessStartInfo(SettingsPath) { UseShellExecute = true }));
         menu.Items.Add("Reload settings", null, (_, _) => Reload());
         _startup.Checked = IsStartupEnabled();
@@ -93,46 +93,82 @@ internal sealed class TrayApp : IDisposable
         Poll();
     }
 
-    private static readonly int[] IntervalPresets = { 5, 10, 30, 60, 120, 300, 600 };
-    private readonly ToolStripMenuItem _intervalMenu = new("Default poll interval");
+    private readonly ToolStripMenuItem _rateMenu = new("Mouse polling rate");
+    private readonly ToolStripMenuItem _rateStatus = new("") { Enabled = false };
+    private int? _currentHz;
+    private int? _startupHz;
+    private string? _rateError;
+    private DateTime _nextRateAttempt = DateTime.MinValue;
 
-    private void BuildIntervalMenu(ContextMenuStrip menu)
+    private void BuildRateMenu(ContextMenuStrip menu)
     {
-        foreach (var s in IntervalPresets)
+        foreach (var hz in MouseRates.MenuRates)
         {
-            var seconds = s;
-            var item = new ToolStripMenuItem(seconds < 60 ? $"{seconds} seconds" : $"{seconds / 60} min") { Tag = seconds };
-            item.Click += (_, _) => SetDefaultInterval(seconds);
-            _intervalMenu.DropDownItems.Add(item);
+            var rate = hz;
+            var item = new ToolStripMenuItem($"{rate} Hz") { Tag = rate };
+            item.Click += (_, _) => SetDefaultRate(rate);
+            _rateMenu.DropDownItems.Add(item);
         }
-        _intervalMenu.DropDownItems.Add(new ToolStripSeparator());
-        _intervalMenu.DropDownItems.Add(new ToolStripMenuItem("Game rules still override this") { Enabled = false });
-        _intervalMenu.DropDownOpening += (_, _) => RefreshIntervalChecks();
-        menu.Items.Add(_intervalMenu);
-        RefreshIntervalChecks();
+        _rateMenu.DropDownItems.Add(new ToolStripSeparator());
+        _rateMenu.DropDownItems.Add(_rateStatus);
+        _rateMenu.DropDownOpening += (_, _) => RefreshRateMenu();
+        menu.Items.Add(_rateMenu);
+        RefreshRateMenu();
     }
 
-    private void RefreshIntervalChecks()
+    private void RefreshRateMenu()
     {
-        foreach (var i in _intervalMenu.DropDownItems.OfType<ToolStripMenuItem>())
-            i.Checked = i.Tag is int s && s == _settings.PollSeconds;
-        _intervalMenu.Text = $"Default poll interval ({_settings.PollSeconds}s)";
+        foreach (var i in _rateMenu.DropDownItems.OfType<ToolStripMenuItem>())
+            i.Checked = i.Tag is int hz && hz == _currentHz;
+        _rateMenu.Text = _currentHz is { } c ? $"Mouse polling rate ({c} Hz)" : "Mouse polling rate";
+        _rateStatus.Text = _rateError is { } e ? $"Error: {e}".Truncate(60) : "Game rules override the default";
     }
 
-    private void SetDefaultInterval(int seconds)
+    private void SetDefaultRate(int hz)
     {
-        _settings.PollSeconds = seconds;
+        _settings.MousePollingHz = hz;
         _settings.Save(SettingsPath);
         _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath);
-        RefreshIntervalChecks();
-        _lastPoll = DateTime.Now;
+        _nextRateAttempt = DateTime.MinValue;
+        SyncMouseRate(ForegroundProcessName());
+    }
+
+    // Talks to the mouse only when the wanted rate differs from the last known one; failures back off for 15 s.
+    private void SyncMouseRate(string? focusedProcess)
+    {
+        if (DateTime.Now < _nextRateAttempt) return;
+        if (_currentHz is not null)
+        {
+            var wanted = MouseRates.Resolve(_settings, focusedProcess) ?? _startupHz;
+            if (wanted is null || wanted == _currentHz) return;
+        }
+        try
+        {
+            using var transport = HidSharpTransport.TryOpen(out var failure);
+            if (transport is null) throw new IOException(failure ?? "Mouse not found");
+            var client = new RazerV4Client(transport);
+            if (_currentHz is null)
+            {
+                _currentHz = client.ReadPollingRate();
+                _startupHz ??= _currentHz;
+            }
+            var want = MouseRates.Resolve(_settings, focusedProcess) ?? _startupHz;
+            if (want is { } w && w != _currentHz) _currentHz = client.SetPollingRate(w);
+            _rateError = null;
+        }
+        catch (Exception ex)
+        {
+            _rateError = ex.Message;
+            _nextRateAttempt = DateTime.Now.AddSeconds(15);
+        }
+        RefreshRateMenu();
     }
 
     private void Reload()
     {
         _settings = AppSettings.Load(SettingsPath);
         _calibrator = new BatteryCalibrator(_settings);
-        RefreshIntervalChecks();
+        _nextRateAttempt = DateTime.MinValue;
         Poll();
     }
 
@@ -156,9 +192,8 @@ internal sealed class TrayApp : IDisposable
         }
         catch (MouseUnreachableException ex)
         {
-            // Keep the last known value on the icon, and retry sooner than the normal interval.
-            var interval = PollIntervals.Resolve(_settings, ForegroundProcessName());
-            if (interval.TotalSeconds > 15) _lastPoll = DateTime.Now - interval + TimeSpan.FromSeconds(15);
+            // Keep the last known value on the icon and retry sooner than the normal interval.
+            _lastPoll = DateTime.Now - TimeSpan.FromSeconds(Math.Max(5, _settings.PollSeconds)) + TimeSpan.FromSeconds(15);
             _icon.Text = (_lastText is null ? ex.Message : $"{_lastText} - mouse asleep").Truncate(127);
         }
         catch (Exception ex)

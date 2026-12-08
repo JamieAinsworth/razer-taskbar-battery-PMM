@@ -145,16 +145,16 @@ public class CalibrationTests
     }
 }
 
-public class PollRuleTests
+public class MouseRateTests
 {
     private static AppSettings Settings() => new()
     {
-        PollSeconds = 60,
-        PollRules = new()
+        MousePollingHz = 1000,
+        MouseRateRules = new()
         {
-            new PollRule { Process = "cs2.exe", PollSeconds = 300 },
-            new PollRule { Process = "VALORANT*", PollSeconds = 600 },
-            new PollRule { Process = "*", PollSeconds = 1 },
+            new MouseRateRule { Process = "cs2.exe", Hz = 8000 },
+            new MouseRateRule { Process = "VALORANT*", Hz = 4000 },
+            new MouseRateRule { Process = "bad", Hz = 1234 },
         },
     };
 
@@ -163,40 +163,97 @@ public class PollRuleTests
     [InlineData("CS2.EXE", true)]
     [InlineData("cs20", false)]
     public void ExactMatch_IgnoresCaseAndExe(string name, bool expected) =>
-        Assert.Equal(expected, PollIntervals.Matches("cs2.exe", name));
+        Assert.Equal(expected, MouseRates.Matches("cs2.exe", name));
 
     [Theory]
     [InlineData("VALORANT-Win64-Shipping", true)]
     [InlineData("MyVALORANT", false)]
     public void Wildcard_MatchesPrefix(string name, bool expected) =>
-        Assert.Equal(expected, PollIntervals.Matches("VALORANT*", name));
+        Assert.Equal(expected, MouseRates.Matches("VALORANT*", name));
 
     [Fact]
-    public void Resolve_FirstMatchWins_ElseDefault()
+    public void Resolve_RuleOverridesDefault_ElseDefault()
     {
         var s = Settings();
-        Assert.Equal(TimeSpan.FromSeconds(300), PollIntervals.Resolve(s, "cs2"));
-        Assert.Equal(TimeSpan.FromSeconds(600), PollIntervals.Resolve(s, "VALORANT-Win64-Shipping"));
-        s.PollRules.RemoveAt(2);
-        Assert.Equal(TimeSpan.FromSeconds(60), PollIntervals.Resolve(s, "notepad"));
-        Assert.Equal(TimeSpan.FromSeconds(60), PollIntervals.Resolve(s, null));
+        Assert.Equal(8000, MouseRates.Resolve(s, "cs2"));
+        Assert.Equal(4000, MouseRates.Resolve(s, "VALORANT-Win64-Shipping"));
+        Assert.Equal(1000, MouseRates.Resolve(s, "notepad"));
+        Assert.Equal(1000, MouseRates.Resolve(s, null));
+        Assert.Equal(1000, MouseRates.Resolve(s, "bad")); // unsupported rate is ignored
     }
 
     [Fact]
-    public void ChangingDefault_AffectsOnlyUnmatched_AndSurvivesSave()
+    public void Resolve_NoDefault_MeansLeaveAlone()
     {
         var s = Settings();
-        s.PollSeconds = 10;
-        s.PollRules.RemoveAt(2);
+        s.MousePollingHz = null;
+        Assert.Null(MouseRates.Resolve(s, "notepad"));
+        Assert.Equal(8000, MouseRates.Resolve(s, "cs2"));
+    }
+
+    [Fact]
+    public void Settings_SurviveSaveAndLoad()
+    {
         var path = Path.GetTempFileName();
-        s.Save(path);
+        Settings().Save(path);
         var loaded = AppSettings.Load(path);
         File.Delete(path);
-        Assert.Equal(TimeSpan.FromSeconds(300), PollIntervals.Resolve(loaded, "cs2"));
-        Assert.Equal(TimeSpan.FromSeconds(10), PollIntervals.Resolve(loaded, "notepad"));
+        Assert.Equal(1000, loaded.MousePollingHz);
+        Assert.Equal(8000, MouseRates.Resolve(loaded, "cs2"));
+    }
+}
+
+public class PollingRateProtocolTests
+{
+    private static byte[] Response(byte status, byte cls, byte id, params byte[] data)
+    {
+        var r = new byte[90];
+        r[0] = status; r[5] = (byte)data.Length; r[6] = cls; r[7] = id;
+        data.CopyTo(r, 8);
+        r[88] = RazerV4Protocol.Crc(r);
+        return r;
+    }
+
+    private sealed class FakeTransport : IRazerTransport
+    {
+        public Queue<byte[]> Replies = new();
+        public List<byte[]> Sent = new();
+        public void Send(byte[] report) => Sent.Add(report);
+        public byte[] Receive() => Replies.Dequeue();
+        public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(0x08, 1000)]
+    [InlineData(0x04, 2000)]
+    [InlineData(0x02, 4000)]
+    [InlineData(0x01, 8000)]
+    public void ReadPollingRate_DecodesCode(byte code, int hz)
+    {
+        var t = new FakeTransport();
+        t.Replies.Enqueue(Response(0x02, 0x00, 0xC0, 1, code));
+        Assert.Equal(hz, new RazerV4Client(t, busyDelay: TimeSpan.Zero).ReadPollingRate());
     }
 
     [Fact]
-    public void Resolve_EnforcesMinimum() =>
-        Assert.Equal(TimeSpan.FromSeconds(5), PollIntervals.Resolve(Settings(), "anything"));
+    public void SetPollingRate_SendsCodeAndVerifies()
+    {
+        var t = new FakeTransport();
+        t.Replies.Enqueue(Response(0x02, 0x00, 0x40, 1, 0x01));
+        t.Replies.Enqueue(Response(0x02, 0x00, 0xC0, 1, 0x01));
+        Assert.Equal(8000, new RazerV4Client(t, busyDelay: TimeSpan.Zero).SetPollingRate(8000, settleMs: 0));
+        Assert.Equal(0x00, t.Sent[0][6]);
+        Assert.Equal(0x40, t.Sent[0][7]);
+        Assert.Equal(0x01, t.Sent[0][8]);
+        Assert.Equal(0x01, t.Sent[0][9]);
+    }
+
+    [Fact]
+    public void SetPollingRate_ThrowsIfMouseKeepsOldRate()
+    {
+        var t = new FakeTransport();
+        t.Replies.Enqueue(Response(0x02, 0x00, 0x40, 1, 0x02));
+        t.Replies.Enqueue(Response(0x02, 0x00, 0xC0, 1, 0x08));
+        Assert.Throws<InvalidOperationException>(() => new RazerV4Client(t, busyDelay: TimeSpan.Zero).SetPollingRate(4000, settleMs: 0));
+    }
 }

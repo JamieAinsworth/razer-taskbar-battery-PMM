@@ -104,6 +104,26 @@ public sealed class RazerV4Client
         return new BatteryReading(RazerV4Protocol.BatteryPercentFromRaw(raw), charging.Length > 1 && charging[1] == 1);
     }
 
+    /// <summary>Current report rate in Hz (class 0x00 id 0xC0).</summary>
+    public int ReadPollingRate()
+    {
+        var data = Command(0x00, 0xC0, 2, new byte[] { 1 });
+        var code = data.Length > 1 ? data[1] : (byte)0;
+        return MouseRates.FromCode(code) ?? throw new InvalidDataException($"Unknown polling code 0x{code:X2}.");
+    }
+
+    /// <summary>Sets the report rate (class 0x00 id 0x40) and verifies it by reading it back.</summary>
+    public int SetPollingRate(int hz, int settleMs = 150)
+    {
+        if (!MouseRates.Codes.TryGetValue(hz, out var code))
+            throw new ArgumentOutOfRangeException(nameof(hz), "Unsupported polling rate.");
+        Command(0x00, 0x40, 2, new byte[] { 1, code });
+        if (settleMs > 0) Thread.Sleep(settleMs); // the wireless link reconfigures briefly
+        var confirmed = ReadPollingRate();
+        if (confirmed != hz) throw new InvalidOperationException($"Mouse kept {confirmed} Hz instead of {hz} Hz.");
+        return confirmed;
+    }
+
     private byte[] Command(byte commandClass, byte commandId, int dataSize, byte[] args)
     {
         _transport.Send(RazerV4Protocol.BuildReport(commandClass, commandId, dataSize, args));

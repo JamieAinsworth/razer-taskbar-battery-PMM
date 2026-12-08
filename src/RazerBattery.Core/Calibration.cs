@@ -33,10 +33,14 @@ public sealed class AppSettings
     /// <summary>Hours the stock-capacity battery lasts from 100% to 0%. 0 disables the time estimate.</summary>
     public double StockRuntimeHours { get; set; } = 0;
 
+    /// <summary>How often the battery is read, in seconds (minimum 5).</summary>
     public int PollSeconds { get; set; } = 60;
 
-    /// <summary>Per-application poll intervals; the first rule matching the focused process wins.</summary>
-    public List<PollRule> PollRules { get; set; } = new();
+    /// <summary>Mouse report rate (Hz) used when no rule matches the focused app. Null = restore whatever the mouse had at startup.</summary>
+    public int? MousePollingHz { get; set; }
+
+    /// <summary>Per-application mouse polling rates; the first rule matching the focused process wins.</summary>
+    public List<MouseRateRule> MouseRateRules { get; set; } = new();
 
     public bool LogCsv { get; set; } = false;
 
