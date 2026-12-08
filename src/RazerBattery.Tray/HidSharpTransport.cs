@@ -15,6 +15,12 @@ public sealed class HidSharpTransport : IRazerTransport
         _bufferLength = bufferLength;
     }
 
+    public static (IRazerTransport? Transport, string? Failure) Open()
+    {
+        var transport = TryOpen(out var failure);
+        return (transport, failure);
+    }
+
     /// <summary>Finds the Viper V4 Pro control interface (the one with a 90-byte report ID 0 feature report).</summary>
     public static HidSharpTransport? TryOpen(out string? failure)
     {
@@ -51,14 +57,16 @@ public sealed class HidSharpTransport : IRazerTransport
         var buffer = new byte[_bufferLength];
         buffer[0] = RazerV4Protocol.ReportId;
         Array.Copy(report, 0, buffer, 1, Math.Min(report.Length, _bufferLength - 1));
-        ((HidStream)_stream).SetFeature(buffer);
+        try { _stream.SetFeature(buffer); }
+        catch (IOException ex) { throw new HidTransportException(ex.Message, ex.HResult, ex); }
     }
 
     public byte[] Receive()
     {
         var buffer = new byte[_bufferLength];
         buffer[0] = RazerV4Protocol.ReportId;
-        _stream.GetFeature(buffer);
+        try { _stream.GetFeature(buffer); }
+        catch (IOException ex) { throw new HidTransportException(ex.Message, ex.HResult, ex); }
         return buffer.AsSpan(1, RazerV4Protocol.ReportLength).ToArray();
     }
 

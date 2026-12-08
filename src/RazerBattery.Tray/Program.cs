@@ -43,6 +43,21 @@ internal sealed class TrayApp : IDisposable
     private static readonly string LogPath = Path.Combine(AppContext.BaseDirectory, "battery-log.csv");
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    private static readonly string DiagPath = Path.Combine(AppContext.BaseDirectory, "hid-errors.log");
+    private readonly RazerSession _session;
+
+    // Underlying HID errors (with HRESULT) for diagnosing intermittent link problems; trimmed when large.
+    private static void WriteDiag(string message)
+    {
+        try
+        {
+            var info = new FileInfo(DiagPath);
+            if (info.Exists && info.Length > 256 * 1024) File.Delete(DiagPath);
+            File.AppendAllText(DiagPath, $"{DateTime.Now:o} {message}{Environment.NewLine}");
+        }
+        catch { /* diagnostics must never break the app */ }
+    }
+
     private readonly NotifyIcon _icon = new() { Visible = true };
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly ToolStripMenuItem _startup = new("Start with Windows");
@@ -107,6 +122,7 @@ internal sealed class TrayApp : IDisposable
     {
         _settings = AppSettings.Load(SettingsPath);
         _calibrator = new BatteryCalibrator(_settings);
+        _session = new RazerSession(HidSharpTransport.Open, log: WriteDiag);
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Refresh now", null, (_, _) => Poll());
@@ -243,18 +259,19 @@ internal sealed class TrayApp : IDisposable
         {
             try
             {
-            using var transport = HidSharpTransport.TryOpen(out var failure);
-            if (transport is null) throw new IOException(failure ?? "Mouse not found");
-            var client = new RazerV4Client(transport);
-            current ??= client.ReadPollingRate();
-            if (rule is not null) baseline ??= current;
-            if ((rule ?? fallback ?? baseline) is { } w && w != current)
-            {
-                // After a write the hardware rate is uncertain until the readback succeeds.
-                current = null;
-                current = client.SetPollingRate(w);
-            }
-            if (rule is null) baseline = null;
+                _session.Execute(client =>
+                {
+                    current ??= client.ReadPollingRate();
+                    if (rule is not null) baseline ??= current;
+                    if ((rule ?? fallback ?? baseline) is { } w && w != current)
+                    {
+                        // After a write the hardware rate is uncertain until the readback succeeds.
+                        current = null;
+                        current = client.SetPollingRate(w);
+                    }
+                    if (rule is null) baseline = null;
+                    return 0;
+                });
             }
             finally { _rateResult = new RateResult(current, baseline); } // readable at shutdown without the UI callback
         }, error =>
@@ -301,28 +318,24 @@ internal sealed class TrayApp : IDisposable
         _lastPoll = DateTime.Now;
         _retryAt = null;
         BatteryReading? reading = null;
-        string? notFound = null;
-        RunHid(() =>
-        {
-            using var transport = HidSharpTransport.TryOpen(out var failure);
-            if (transport is null) notFound = failure ?? "Mouse not found";
-            else reading = new RazerV4Client(transport).ReadBattery();
-        }, error => ApplyPoll(reading, error, notFound));
+        RunHid(() => reading = _session.Execute(c => c.ReadBattery()), error => ApplyPoll(reading, error));
     }
 
-    private void ApplyPoll(BatteryReading? reading, Exception? error, string? notFound)
+    private void ApplyPoll(BatteryReading? reading, Exception? error)
     {
         if (_exiting) return;
-        if (notFound is not null) { Show("--", Color.Gray, notFound); return; }
-        if (error is MouseUnreachableException ex)
+        if (error is not null || reading is null)
         {
-            // Keep the last known value on the icon and retry in 15 s, whichever interval is active.
+            // Never flash an error over a good value: keep it, mark it stale, and retry soon.
             _retryAt = DateTime.Now.AddSeconds(15);
-            _icon.Text = (_lastText is null ? ex.Message : $"{_lastText} - mouse asleep").Truncate(127);
+            var asleep = error is MouseUnreachableException;
+            var why = asleep ? "mouse asleep" : $"link error: {error?.Message}";
+            if (!asleep) WriteDiag($"battery read failed: {(error is null ? "no reading" : RazerSession.Describe(error))}");
+            if (_lastText is null) Show(asleep ? "--" : "!", Color.Gray, asleep ? "Mouse not responding (asleep or out of range)" : $"Battery read failed: {error?.Message}");
+            else _icon.Text = $"{_lastText} - stale ({why})".Truncate(127);
             return;
         }
-        if (error is not null || reading is null) { Show("!", Color.Gray, $"Battery read failed: {error?.Message}"); return; }
-
+        _retryAt = null;
         var result = _calibrator.Update(reading);
         var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
         Show(result.Percent.ToString("0"), ColorFor(result), text);
@@ -344,8 +357,7 @@ internal sealed class TrayApp : IDisposable
         if (target is null || target == _currentHz) return;
         try
         {
-            using var transport = HidSharpTransport.TryOpen(out _);
-            if (transport is not null) new RazerV4Client(transport).SetPollingRate(target.Value);
+            _session.Execute(c => c.SetPollingRate(target.Value));
         }
         catch { /* best effort on shutdown */ }
     }

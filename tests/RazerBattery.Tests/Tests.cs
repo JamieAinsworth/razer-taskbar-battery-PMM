@@ -145,6 +145,50 @@ public class CalibrationTests
     }
 }
 
+public class SessionTests
+{
+    private sealed class Dummy : IRazerTransport
+    {
+        public void Send(byte[] report) { }
+        public byte[] Receive() => new byte[RazerV4Protocol.ReportLength];
+        public void Dispose() { }
+    }
+
+    private static RazerSession Make(Func<(IRazerTransport?, string?)> open, List<string>? log = null) =>
+        new(open, attempts: 3, backoff: _ => TimeSpan.Zero, sleep: _ => { }, log: log is null ? null : log.Add);
+
+    [Fact]
+    public void Execute_RetriesTransientFailureOnFreshHandle()
+    {
+        var opens = 0; var calls = 0; var log = new List<string>();
+        var s = Make(() => { opens++; return (new Dummy(), null); }, log);
+        var result = s.Execute(_ => ++calls < 3 ? throw new HidTransportException("GetFeature failed.", unchecked((int)0x8007001F)) : 42);
+        Assert.Equal(42, result);
+        Assert.Equal(3, opens);
+        Assert.Equal(2, log.Count);
+        Assert.Contains("0x8007001F", log[0]);
+    }
+
+    [Fact]
+    public void Execute_GivesUpAfterAttemptsWithLastError()
+    {
+        var opens = 0;
+        var s = Make(() => { opens++; return (null, "dongle not found"); });
+        var ex = Assert.Throws<DeviceNotFoundException>(() => s.Execute(_ => 1));
+        Assert.Equal("dongle not found", ex.Message);
+        Assert.Equal(3, opens);
+    }
+
+    [Fact]
+    public void Execute_DoesNotRetryAsleepMouse()
+    {
+        var calls = 0;
+        var s = Make(() => (new Dummy(), null));
+        Assert.Throws<MouseUnreachableException>(() => s.Execute<int>(_ => { calls++; throw new MouseUnreachableException(); }));
+        Assert.Equal(1, calls);
+    }
+}
+
 public class SchedulingTests
 {
     [Fact]
