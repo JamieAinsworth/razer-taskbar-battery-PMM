@@ -285,21 +285,14 @@ internal sealed class TrayApp : IDisposable
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             // Battery glyph: outline + terminal cap, filled in proportion to the level, number on top.
             var level = int.TryParse(label, out var pct) ? Math.Clamp(pct, 0, 100) / 100f : 0f;
-            using (var outline = new Pen(Color.White, 2f))
-            using (var fill = new SolidBrush(Color.FromArgb(200, color)))
-            using (var cap = new SolidBrush(Color.White))
-            {
-                g.FillRectangle(cap, 28, 12, 4, 8);
-                var body = new Rectangle(1, 5, 26, 22);
-                g.FillRectangle(fill, body.X + 2, body.Y + 2, (int)((body.Width - 3) * level), body.Height - 3);
-                g.DrawRectangle(outline, body);
-            }
-            using var font = new Font("Segoe UI", label.Length >= 3 ? 13f : 17f, FontStyle.Bold, GraphicsUnit.Pixel);
-            var sz = g.MeasureString(label, font);
-            var (x, y) = (1 + (26 - sz.Width) / 2, 5 + (22 - sz.Height) / 2);
-            using var shadow = new SolidBrush(Color.FromArgb(220, 0, 0, 0));
-            foreach (var (dx, dy) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1) }) g.DrawString(label, font, shadow, x + dx, y + dy);
-            g.DrawString(label, font, Brushes.White, x, y);
+            using var outline = new Pen(Color.White, 2f);
+            using var fill = new SolidBrush(color);
+            g.FillRectangle(Brushes.White, 12, 1, 8, 4);
+            var body = new Rectangle(7, 4, 18, 26);
+            var inner = body.Height - 3;
+            var h = (int)Math.Round(inner * level);
+            g.FillRectangle(fill, body.X + 2, body.Y + 2 + inner - h, body.Width - 3, h);
+            g.DrawRectangle(outline, body);
         }
         var handle = bmp.GetHicon();
         try { return (Icon)Icon.FromHandle(handle).Clone(); }

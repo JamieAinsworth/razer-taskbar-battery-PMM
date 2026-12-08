@@ -76,6 +76,7 @@ internal sealed class FlyoutForm : Form
         var rules = new FluentButton { Text = "Choose games...", Width = width, Height = S(36), Margin = new Padding(0, S(16), 0, 0) };
         rules.Click += (_, _) => onManageRules();
         panel.Controls.Add(rules);
+        panel.Location = new Point(S(20), S(20));
         Controls.Add(panel);
     }
 
