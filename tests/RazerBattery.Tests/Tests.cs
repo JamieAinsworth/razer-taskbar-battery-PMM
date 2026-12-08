@@ -145,6 +145,31 @@ public class CalibrationTests
     }
 }
 
+public class SchedulingTests
+{
+    [Fact]
+    public void NextDue_RetryDeadlineOverridesLongGameInterval()
+    {
+        var last = new DateTime(2026, 1, 1, 12, 0, 0);
+        Assert.Equal(last.AddSeconds(300), PollSchedule.NextDue(last, TimeSpan.FromSeconds(300), null));
+        Assert.Equal(last.AddSeconds(15), PollSchedule.NextDue(last, TimeSpan.FromSeconds(300), last.AddSeconds(15)));
+    }
+
+    [Fact]
+    public void LogLine_UsesInvariantCulture()
+    {
+        var old = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+        try
+        {
+            var cols = BatteryLog.Line(new DateTime(2026, 1, 1), 67.1, 100, false).TrimEnd().Split(',');
+            Assert.Equal(4, cols.Length);
+            Assert.Equal("67.1", cols[1]);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = old; }
+    }
+}
+
 public class MouseRateTests
 {
     [Fact]

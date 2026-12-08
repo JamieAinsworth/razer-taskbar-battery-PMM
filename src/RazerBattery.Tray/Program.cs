@@ -71,16 +71,27 @@ internal sealed class TrayApp : IDisposable
     // Re-evaluated every tick, so focus changes and settings reloads take effect without a restart.
     private void Tick()
     {
+        if (_exiting) return;
         try
         {
             var stamp = File.GetLastWriteTimeUtc(SettingsPath);
-            if (stamp != _settingsStamp) { _settingsStamp = stamp; Reload(); return; }
+            if (stamp != _settingsStamp)
+            {
+                Reload();
+                _settingsStamp = stamp; // only after a successful load, so a locked/invalid file is retried next tick
+                return;
+            }
         }
         catch { /* file mid-write or invalid JSON; keep current settings and retry next tick */ }
         var focused = ForegroundProcessName();
         SyncMouseRate(focused);
-        if (DateTime.Now - _lastPoll >= PollInterval(focused)) Poll();
+        if (DateTime.Now >= PollSchedule.NextDue(_lastPoll, PollInterval(focused), _retryAt)) Poll();
     }
+
+    private DateTime? _retryAt; // asleep-retry deadline, independent of the regular/game interval
+    private bool _exiting;
+    private Task _hidTask = Task.CompletedTask;
+    private bool _hidBusy; // serializes all HID work (battery reads and rate changes); UI thread only
 
     // 60 s (PollSeconds) normally; GamePollSeconds while a game that has a rule is focused.
     private TimeSpan PollInterval(string? focused)
@@ -102,7 +113,7 @@ internal sealed class TrayApp : IDisposable
         BuildRateMenu(menu);
         menu.Items.Add("Game rules...", null, (_, _) => ManageRules());
         menu.Items.Add("Edit settings.json", null, (_, _) => Process.Start(new ProcessStartInfo(SettingsPath) { UseShellExecute = true }));
-        menu.Items.Add("Reload settings", null, (_, _) => Reload());
+        menu.Items.Add("Reload settings", null, (_, _) => ReloadFromMenu());
         _startup.Checked = IsStartupEnabled();
         _startup.Click += (_, _) => ToggleStartup();
         menu.Items.Add(_startup);
@@ -204,74 +215,95 @@ internal sealed class TrayApp : IDisposable
         return MouseRates.Resolve(_settings, null) ?? _baselineHz;
     }
 
+    private void RunHid(Action work, Action<Exception?> done)
+    {
+        _hidBusy = true;
+        var ui = SynchronizationContext.Current!;
+        _hidTask = Task.Run(() =>
+        {
+            Exception? error = null;
+            try { work(); } catch (Exception ex) { error = ex; }
+            ui.Post(_ => { _hidBusy = false; done(error); }, null);
+        });
+    }
+
     private void SyncMouseRate(string? focusedProcess)
     {
-        if (DateTime.Now < _nextRateAttempt || _polling) return;
+        if (_exiting || _hidBusy || DateTime.Now < _nextRateAttempt) return;
+        var rule = MouseRates.ResolveRule(_settings, focusedProcess);
+        var fallback = MouseRates.Resolve(_settings, null);
         if (_currentHz is not null)
         {
-            var wanted = WantedRate(focusedProcess);
-            if (wanted is null || wanted == _currentHz) { if (wanted is null || MouseRates.ResolveRule(_settings, focusedProcess) is null) _baselineHz = null; return; }
+            var wanted = rule ?? fallback ?? _baselineHz;
+            if (wanted is null || wanted == _currentHz) { if (rule is null) _baselineHz = null; return; }
         }
-        try
+
+        int? current = _currentHz, baseline = _baselineHz;
+        RunHid(() =>
         {
             using var transport = HidSharpTransport.TryOpen(out var failure);
             if (transport is null) throw new IOException(failure ?? "Mouse not found");
             var client = new RazerV4Client(transport);
-            _currentHz ??= client.ReadPollingRate();
-            var inGame = MouseRates.ResolveRule(_settings, focusedProcess) is not null;
-            if (inGame) _baselineHz ??= _currentHz;
-            if (WantedRate(focusedProcess) is { } w && w != _currentHz) _currentHz = client.SetPollingRate(w);
-            if (!inGame) _baselineHz = null;
-            _rateError = null;
-        }
-        catch (Exception ex)
+            current ??= client.ReadPollingRate();
+            if (rule is not null) baseline ??= current;
+            if ((rule ?? fallback ?? baseline) is { } w && w != current)
+            {
+                // After a write the hardware rate is uncertain until the readback succeeds.
+                current = null;
+                current = client.SetPollingRate(w);
+            }
+            if (rule is null) baseline = null;
+        }, error =>
         {
-            _rateError = ex.Message;
-            _nextRateAttempt = DateTime.Now.AddSeconds(15);
-        }
-        RefreshRateMenu();
+            _currentHz = current;
+            _baselineHz = baseline;
+            _rateError = error?.Message;
+            if (error is not null) _nextRateAttempt = DateTime.Now.AddSeconds(15);
+            RefreshRateMenu();
+        });
     }
+
+    // Throws if the file can't be read/parsed, leaving the current settings untouched.
     private void Reload()
     {
-        _settings = AppSettings.Load(SettingsPath);
-        _calibrator = new BatteryCalibrator(_settings);
+        var settings = AppSettings.Load(SettingsPath);
+        _settings = settings;
+        _calibrator = new BatteryCalibrator(settings);
         _rulesForm?.Close();
         _nextRateAttempt = DateTime.MinValue;
         Poll();
     }
 
-    private bool _polling;
+    private void ReloadFromMenu()
+    {
+        try { Reload(); _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath); }
+        catch (Exception ex) { _icon.ShowBalloonTip(3000, "Razer battery", $"Could not reload settings: {ex.Message}", ToolTipIcon.Warning); }
+    }
 
     // The HID read can take seconds, so it runs off the UI thread and the result is applied back on it.
     private void Poll()
     {
-        if (_polling) return;
-        _polling = true;
+        if (_exiting || _hidBusy) return;
         _lastPoll = DateTime.Now;
-        var ui = SynchronizationContext.Current;
-        Task.Run(() =>
+        _retryAt = null;
+        BatteryReading? reading = null;
+        string? notFound = null;
+        RunHid(() =>
         {
-            BatteryReading? reading = null;
-            Exception? error = null;
-            string? notFound = null;
-            try
-            {
-                using var transport = HidSharpTransport.TryOpen(out var failure);
-                if (transport is null) notFound = failure ?? "Mouse not found";
-                else reading = new RazerV4Client(transport).ReadBattery();
-            }
-            catch (Exception ex) { error = ex; }
-            ui!.Post(_ => { _polling = false; ApplyPoll(reading, error, notFound); }, null);
-        });
+            using var transport = HidSharpTransport.TryOpen(out var failure);
+            if (transport is null) notFound = failure ?? "Mouse not found";
+            else reading = new RazerV4Client(transport).ReadBattery();
+        }, error => ApplyPoll(reading, error, notFound));
     }
 
     private void ApplyPoll(BatteryReading? reading, Exception? error, string? notFound)
     {
+        if (_exiting) return;
         if (notFound is not null) { Show("--", Color.Gray, notFound); return; }
         if (error is MouseUnreachableException ex)
         {
-            // Keep the last known value on the icon and retry sooner than the normal interval.
-            _lastPoll = DateTime.Now - TimeSpan.FromSeconds(Math.Max(5, _settings.PollSeconds)) + TimeSpan.FromSeconds(15);
+            // Keep the last known value on the icon and retry in 15 s, whichever interval is active.
+            _retryAt = DateTime.Now.AddSeconds(15);
             _icon.Text = (_lastText is null ? ex.Message : $"{_lastText} - mouse asleep").Truncate(127);
             return;
         }
@@ -284,7 +316,21 @@ internal sealed class TrayApp : IDisposable
         _lastResult = result;
         _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
         if (_settings.LogCsv)
-            File.AppendAllText(LogPath, $"{DateTime.Now:o},{reading.RawPercent:0.0},{result.Percent:0},{reading.Charging}\n");
+            File.AppendAllText(LogPath, BatteryLog.Line(DateTime.Now, reading.RawPercent, result.Percent, reading.Charging));
+    }
+
+    // If a game override is still active when we quit, put the mouse back to the default/baseline rate.
+    private void RestoreRateOnExit()
+    {
+        if (_baselineHz is null) return;
+        var target = MouseRates.Resolve(_settings, null) ?? _baselineHz;
+        if (target is null || target == _currentHz) return;
+        try
+        {
+            using var transport = HidSharpTransport.TryOpen(out _);
+            if (transport is not null) new RazerV4Client(transport).SetPollingRate(target.Value);
+        }
+        catch { /* best effort on shutdown */ }
     }
     private static Color ColorFor(CalibratedBattery b) =>
         b.Charging ? Color.DodgerBlue : b.Percent <= 15 ? Color.IndianRed : b.Percent <= 35 ? Color.Orange : Color.LimeGreen;
@@ -341,6 +387,10 @@ internal sealed class TrayApp : IDisposable
 
     public void Dispose()
     {
+        _exiting = true;
+        _timer.Stop();
+        try { _hidTask.Wait(3000); } catch { /* ignore */ }
+        RestoreRateOnExit();
         _timer.Dispose();
         _icon.Visible = false;
         _icon.Dispose();

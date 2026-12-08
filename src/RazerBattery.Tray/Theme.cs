@@ -67,7 +67,7 @@ internal static class Theme
 }
 
 /// <summary>Flat rounded button in the Windows 11 style; Selected highlights it with the accent colour.</summary>
-internal class FluentButton : Control
+internal class FluentButton : Button
 {
     private bool _hover, _down;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] public bool Selected { get; set; }
@@ -76,7 +76,9 @@ internal class FluentButton : Control
     public FluentButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
-            | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+            | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        UseVisualStyleBackColor = false;
+        TabStop = true;
         Cursor = Cursors.Hand;
         Font = Theme.Text(9.5f);
         Height = 36;
@@ -88,6 +90,10 @@ internal class FluentButton : Control
     protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space) { _down = true; Invalidate(); } base.OnKeyDown(e); }
+    protected override void OnKeyUp(KeyEventArgs e) { _down = false; Invalidate(); base.OnKeyUp(e); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -106,6 +112,7 @@ internal class FluentButton : Control
         using var path = Theme.Round(rect, 5);
         using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
         if (!Selected && !Subtle) { using var pen = new Pen(Theme.Border); g.DrawPath(pen, path); }
+        if (Focused && ShowFocusCues) { using var ring = new Pen(Theme.Accent, 2f); g.DrawPath(ring, path); }
         if (Subtle && !Selected) text = Theme.Accent;
         TextRenderer.DrawText(g, Text, Font, ClientRectangle, text,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
