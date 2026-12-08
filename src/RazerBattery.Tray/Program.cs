@@ -105,7 +105,12 @@ internal sealed class TrayApp : IDisposable
         _timer.Interval = 2000;
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
-        Poll();
+
+        // Show something right away; the first HID read can take seconds, so run it once the message loop is up.
+        Show("…", Color.Gray, "Razer Viper V4 Pro: reading battery...");
+        var first = new System.Windows.Forms.Timer { Interval = 50 };
+        first.Tick += (_, _) => { first.Stop(); first.Dispose(); Poll(); };
+        first.Start();
     }
 
     private readonly ToolStripMenuItem _rateMenu = new("Mouse polling rate");
