@@ -69,3 +69,7 @@ The flyout and game picker follow the Windows light/dark setting with Windows 11
 
 HID access is serialised and retried (3 attempts, fresh handle each time). If the mouse is asleep or the link glitches, the tray keeps the last reading and marks the tooltip `stale` instead of showing an error. Underlying errors (with HRESULT) are appended to `hid-errors.log` next to the exe.
 
+
+## Launching on demand
+
+Run `powershell -ExecutionPolicy Bypass -File scripts\Install-Shortcut.ps1` after a Release build to create `Razer Battery Tray` shortcuts on the Desktop and in the Start Menu (search for it in Start). Pass `-Exe <path>` for a published build. The app is single-instance, so launching it again is harmless.
