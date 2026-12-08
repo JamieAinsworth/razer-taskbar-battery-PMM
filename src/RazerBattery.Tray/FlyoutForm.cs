@@ -28,11 +28,16 @@ internal sealed class FlyoutForm : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
         var width = S(300);
-        Label Make(string text, Color color, Font? font = null, int top = 0) => new()
+        Label Make(string text, Color color, Font? font = null, int top = 0)
         {
-            Text = text, ForeColor = color, Font = font ?? Font, AutoSize = true,
-            MaximumSize = new Size(width, 0), Margin = new Padding(0, top, 0, 0),
-        };
+            var l = new Label
+            {
+                Text = text, ForeColor = color, Font = font ?? Font, AutoSize = false, Width = width,
+                TextAlign = ContentAlignment.TopCenter, Margin = new Padding(0, top, 0, 0),
+            };
+            Fit(l);
+            return l;
+        }
 
         _percent = Make("--", Theme.Fg, Theme.Display(32));
         _state = Make("", Theme.Sub);
@@ -44,15 +49,12 @@ internal sealed class FlyoutForm : Form
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Theme.Bg };
         panel.Controls.Add(Make("Razer Viper V4 Pro", Theme.Sub, Theme.Text(9f)));
 
-        var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Bg };
-        head.Controls.Add(_percent);
-        _state.Margin = new Padding(S(10), S(24), 0, 0);
-        head.Controls.Add(_state);
-        panel.Controls.Add(head);
+        panel.Controls.Add(_percent);
+        panel.Controls.Add(_state);
         panel.Controls.Add(_bar);
         panel.Controls.Add(_detail);
 
-        panel.Controls.Add(Make("Mouse polling rate", Theme.Fg, Theme.Text(10f, FontStyle.Bold), S(20)));
+        panel.Controls.Add(Make("Mouse polling rate (Hz)", Theme.Fg, Theme.Text(10f, FontStyle.Bold), S(20)));
         var row = new TableLayoutPanel
         {
             ColumnCount = MouseRates.MenuRates.Length, RowCount = 1, Width = width, Height = S(36),
@@ -62,19 +64,24 @@ internal sealed class FlyoutForm : Form
         foreach (var hz in MouseRates.MenuRates)
         {
             var rate = hz;
-            var b = new FluentButton { Text = $"{rate}", Dock = DockStyle.Fill, Margin = new Padding(0, 0, S(6), 0) };
+            var b = new FluentButton { Text = $"{rate}", Dock = DockStyle.Fill, Margin = new Padding(S(3), 0, S(3), 0) };
             b.Click += (_, _) => onRatePicked(rate);
             _buttons[rate] = b;
             row.Controls.Add(b);
         }
         panel.Controls.Add(row);
-        panel.Controls.Add(Make("Hz. Games you choose override this while focused.", Theme.Sub, Theme.Text(8.5f), S(6)));
+        panel.Controls.Add(Make("Games you choose override this while focused.", Theme.Sub, Theme.Text(8.5f), S(6)));
         panel.Controls.Add(_status);
 
         var rules = new FluentButton { Text = "Choose games...", Width = width, Height = S(36), Margin = new Padding(0, S(16), 0, 0) };
         rules.Click += (_, _) => onManageRules();
         panel.Controls.Add(rules);
         Controls.Add(panel);
+    }
+
+    private static void Fit(Label l)
+    {
+        l.Height = l.Text.Length == 0 ? 0 : TextRenderer.MeasureText(l.Text, l.Font, new Size(l.Width, 0), TextFormatFlags.WordBreak).Height + 2;
     }
 
     protected override CreateParams CreateParams
@@ -111,6 +118,7 @@ internal sealed class FlyoutForm : Form
         _bar.Invalidate();
         foreach (var (hz, b) in _buttons) b.SetSelected(hz == currentHz);
         _status.Text = rateError is null ? "" : $"Rate error: {rateError}";
+        foreach (var l in new[] { _percent, _state, _detail, _status }) Fit(l);
     }
 
     /// <summary>Bottom-right of the working area, i.e. just above the taskbar like Windows' own flyouts.</summary>
