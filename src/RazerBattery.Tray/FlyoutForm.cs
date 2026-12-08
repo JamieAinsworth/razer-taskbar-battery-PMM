@@ -68,7 +68,6 @@ internal sealed class FlyoutForm : Form
             row.Controls.Add(b);
         }
         panel.Controls.Add(row);
-        panel.Controls.Add(Make("Games you choose override this while focused.", Theme.Sub, Theme.Text(8.5f), S(6)));
         panel.Controls.Add(_status);
 
         var rules = new FluentButton { Text = "Choose games...", Width = width, Height = S(36), Margin = new Padding(0, S(16), 0, 0) };
