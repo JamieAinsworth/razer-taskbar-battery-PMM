@@ -77,8 +77,17 @@ internal sealed class TrayApp : IDisposable
             if (stamp != _settingsStamp) { _settingsStamp = stamp; Reload(); return; }
         }
         catch { /* file mid-write or invalid JSON; keep current settings and retry next tick */ }
-        SyncMouseRate(ForegroundProcessName());
-        if (DateTime.Now - _lastPoll >= TimeSpan.FromSeconds(Math.Max(5, _settings.PollSeconds))) Poll();
+        var focused = ForegroundProcessName();
+        SyncMouseRate(focused);
+        if (DateTime.Now - _lastPoll >= PollInterval(focused)) Poll();
+    }
+
+    // 60 s (PollSeconds) normally; GamePollSeconds while a game that has a rule is focused.
+    private TimeSpan PollInterval(string? focused)
+    {
+        var inGame = MouseRates.ResolveRule(_settings, focused) is not null;
+        var seconds = inGame && _settings.GamePollSeconds > 0 ? _settings.GamePollSeconds : _settings.PollSeconds;
+        return TimeSpan.FromSeconds(Math.Max(5, seconds));
     }
 
     private DateTime _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath);

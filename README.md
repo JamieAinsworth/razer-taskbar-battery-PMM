@@ -26,7 +26,8 @@ Close Synapse if the mouse does not respond (it may hold the interface). Right-c
 | `curve` | Optional extra piecewise-linear `[percent, displayed%]` remap applied after scaling (default `[[0,0],[8,0],[100,100]]`: 0% at or below 8% reported), for fine tuning from your logs. If scaling is off and `curve` is empty, a reserve is derived from the capacity ratio. |
 | `smoothingAlpha` | EMA smoothing 0–1; the display also never rises while discharging (until a recharge jump). |
 | `stockRuntimeHours` | Hours the stock cell lasts; if > 0 the tooltip shows an estimate scaled by `mod/stock`. |
-| `pollSeconds` | How often the battery is read (min 5). |
+| `pollSeconds` | How often the battery is read while no rule game is focused (default 60, min 5). |
+| `gamePollSeconds` | Battery read interval while a game with a polling-rate rule is focused (default 300; 0 = same as `pollSeconds`). |
 | `mousePollingHz` | Default mouse polling rate (1000/2000/4000/8000, also 125/500). `null` = restore the rate the mouse had at startup. Set from the tray menu too. |
 | `mouseRateRules` | Per-game mouse polling rates, see below. |
 | `logCsv` | Appends `battery-log.csv` (time, raw %, shown %, charging) so you can find where the mouse actually dies and edit `curve` to match. Use "Reload settings" after editing. |

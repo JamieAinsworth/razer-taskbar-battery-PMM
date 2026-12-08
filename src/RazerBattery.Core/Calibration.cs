@@ -36,6 +36,9 @@ public sealed class AppSettings
     /// <summary>How often the battery is read, in seconds (minimum 5).</summary>
     public int PollSeconds { get; set; } = 60;
 
+    /// <summary>Battery read interval while a game with a polling-rate rule is focused (0 = same as PollSeconds).</summary>
+    public int GamePollSeconds { get; set; } = 300;
+
     /// <summary>Mouse report rate (Hz) used when no rule matches the focused app. Null = restore whatever the mouse had at startup.</summary>
     public int? MousePollingHz { get; set; }
 
