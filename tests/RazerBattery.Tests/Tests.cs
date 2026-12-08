@@ -148,6 +148,29 @@ public class CalibrationTests
 public class MouseRateTests
 {
     [Fact]
+    public void ResolveRule_IgnoresDefault()
+    {
+        var s = Settings();
+        Assert.Equal(8000, MouseRates.ResolveRule(s, "cs2"));
+        Assert.Null(MouseRates.ResolveRule(s, "notepad"));
+        Assert.Null(MouseRates.ResolveRule(s, null));
+    }
+
+    [Fact]
+    public void AddOrUpdateRule_NormalizesAndReplaces()
+    {
+        var s = new AppSettings();
+        MouseRates.AddOrUpdateRule(s, "CS2.exe", 8000);
+        MouseRates.AddOrUpdateRule(s, "cs2", 4000);
+        Assert.Single(s.MouseRateRules);
+        Assert.Equal("CS2", s.MouseRateRules[0].Process);
+        Assert.Equal(4000, MouseRates.Resolve(s, "cs2"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MouseRates.AddOrUpdateRule(s, "x", 1234));
+        Assert.True(MouseRates.RemoveRule(s, "cs2.exe"));
+        Assert.Empty(s.MouseRateRules);
+    }
+
+    [Fact]
     public void Detail_IncludesRawChargingAndRuntime()
     {
         var d = new CalibratedBattery(67, 100, true, TimeSpan.FromMinutes(95)).Detail();

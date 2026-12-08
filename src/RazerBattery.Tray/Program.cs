@@ -78,6 +78,7 @@ internal sealed class TrayApp : IDisposable
         var menu = new ContextMenuStrip();
         menu.Items.Add("Refresh now", null, (_, _) => Poll());
         BuildRateMenu(menu);
+        menu.Items.Add("Game rules...", null, (_, _) => ManageRules());
         menu.Items.Add("Edit settings.json", null, (_, _) => Process.Start(new ProcessStartInfo(SettingsPath) { UseShellExecute = true }));
         menu.Items.Add("Reload settings", null, (_, _) => Reload());
         _startup.Checked = IsStartupEnabled();
@@ -97,7 +98,7 @@ internal sealed class TrayApp : IDisposable
     private readonly ToolStripMenuItem _rateMenu = new("Mouse polling rate");
     private readonly ToolStripMenuItem _rateStatus = new("") { Enabled = false };
     private int? _currentHz;
-    private int? _startupHz;
+    private int? _baselineHz; // rate before a game rule took over
     private string? _rateError;
     private DateTime _nextRateAttempt = DateTime.MinValue;
 
@@ -135,11 +136,27 @@ internal sealed class TrayApp : IDisposable
         // Clicking the icon deactivates (hides) the flyout first; don't immediately reopen it.
         if (DateTime.Now - _flyoutHiddenAt < TimeSpan.FromMilliseconds(300)) return;
         _flyout?.Dispose();
-        _flyout = new FlyoutForm(SetDefaultRate);
+        _flyout = new FlyoutForm(SetDefaultRate, ManageRules);
         _flyout.FormClosed += (_, _) => { _flyoutHiddenAt = DateTime.Now; _flyout = null; };
         _flyout.UpdateState(_lastResult, _currentHz, _rateError);
         _flyout.ShowNearTray();
         SyncMouseRate(ForegroundProcessName());
+    }
+
+    private RulesForm? _rulesForm;
+
+    private void ManageRules()
+    {
+        if (_rulesForm is not null) { _rulesForm.Activate(); return; }
+        _rulesForm = new RulesForm(_settings, () =>
+        {
+            _settings.Save(SettingsPath);
+            _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath);
+            _nextRateAttempt = DateTime.MinValue; // re-evaluate against the focused app right away
+        });
+        _rulesForm.FormClosed += (_, _) => _rulesForm = null;
+        _rulesForm.Show();
+        _rulesForm.Activate();
     }
 
     private void SetDefaultRate(int hz)
@@ -151,27 +168,33 @@ internal sealed class TrayApp : IDisposable
         SyncMouseRate(ForegroundProcessName());
     }
 
-    // Talks to the mouse only when the wanted rate differs from the last known one; failures back off for 15 s.
+    // Like VibranceGUI: a rule's rate applies only while its app is focused; on losing focus the rate from before
+    // the game (or the explicit default) is restored. The mouse is only contacted when the wanted rate differs
+    // from the last known one; failures back off for 15 s.
+    private int? WantedRate(string? focusedProcess)
+    {
+        if (MouseRates.ResolveRule(_settings, focusedProcess) is { } rule) return rule;
+        return MouseRates.Resolve(_settings, null) ?? _baselineHz;
+    }
+
     private void SyncMouseRate(string? focusedProcess)
     {
         if (DateTime.Now < _nextRateAttempt) return;
         if (_currentHz is not null)
         {
-            var wanted = MouseRates.Resolve(_settings, focusedProcess) ?? _startupHz;
-            if (wanted is null || wanted == _currentHz) return;
+            var wanted = WantedRate(focusedProcess);
+            if (wanted is null || wanted == _currentHz) { if (wanted is null || MouseRates.ResolveRule(_settings, focusedProcess) is null) _baselineHz = null; return; }
         }
         try
         {
             using var transport = HidSharpTransport.TryOpen(out var failure);
             if (transport is null) throw new IOException(failure ?? "Mouse not found");
             var client = new RazerV4Client(transport);
-            if (_currentHz is null)
-            {
-                _currentHz = client.ReadPollingRate();
-                _startupHz ??= _currentHz;
-            }
-            var want = MouseRates.Resolve(_settings, focusedProcess) ?? _startupHz;
-            if (want is { } w && w != _currentHz) _currentHz = client.SetPollingRate(w);
+            _currentHz ??= client.ReadPollingRate();
+            var inGame = MouseRates.ResolveRule(_settings, focusedProcess) is not null;
+            if (inGame) _baselineHz ??= _currentHz;
+            if (WantedRate(focusedProcess) is { } w && w != _currentHz) _currentHz = client.SetPollingRate(w);
+            if (!inGame) _baselineHz = null;
             _rateError = null;
         }
         catch (Exception ex)
@@ -181,11 +204,11 @@ internal sealed class TrayApp : IDisposable
         }
         RefreshRateMenu();
     }
-
     private void Reload()
     {
         _settings = AppSettings.Load(SettingsPath);
         _calibrator = new BatteryCalibrator(_settings);
+        _rulesForm?.Close();
         _nextRateAttempt = DateTime.MinValue;
         Poll();
     }

@@ -33,7 +33,7 @@ internal sealed class FlyoutForm : Form
 
     private int S(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
 
-    public FlyoutForm(Action<int> onRatePicked)
+    public FlyoutForm(Action<int> onRatePicked, Action onManageRules)
     {
         (_bg, _fg, _subFg, _border, _button) = _dark
             ? (Color.FromArgb(44, 44, 44), Color.White, Color.FromArgb(170, 170, 170), Color.FromArgb(70, 70, 70), Color.FromArgb(58, 58, 58))
@@ -89,6 +89,9 @@ internal sealed class FlyoutForm : Form
         var note = Text("Game rules override this while a listed game is focused.", _subFg, new Font(Font.FontFamily, 8.5f));
         note.Margin = new Padding(0, S(8), 0, 0);
         panel.Controls.Add(note);
+        var rules = new LinkLabel { Text = "Choose games that override the rate...", AutoSize = true, Margin = new Padding(0, S(10), 0, 0), LinkColor = _accent, ActiveLinkColor = _accent };
+        rules.LinkClicked += (_, _) => onManageRules();
+        panel.Controls.Add(rules);
         panel.Controls.Add(_status);
         Controls.Add(panel);
     }

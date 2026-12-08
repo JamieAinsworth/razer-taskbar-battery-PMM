@@ -21,6 +21,29 @@ public static class MouseRates
 
     public static bool IsSupported(int hz) => Codes.ContainsKey(hz);
 
+    /// <summary>Process name as stored in rules: trimmed, without ".exe".</summary>
+    public static string NormalizeName(string process)
+    {
+        var p = process.Trim();
+        return p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? p[..^4] : p;
+    }
+
+    /// <summary>Adds a rule for the process, or updates the rate if the same process already has one.</summary>
+    public static void AddOrUpdateRule(AppSettings settings, string process, int hz)
+    {
+        var name = NormalizeName(process);
+        if (name.Length == 0) throw new ArgumentException("Process name is empty.", nameof(process));
+        if (!IsSupported(hz)) throw new ArgumentOutOfRangeException(nameof(hz));
+        var existing = settings.MouseRateRules.FirstOrDefault(r =>
+            string.Equals(NormalizeName(r.Process), name, StringComparison.OrdinalIgnoreCase));
+        if (existing is null) settings.MouseRateRules.Add(new MouseRateRule { Process = name, Hz = hz });
+        else existing.Hz = hz;
+    }
+
+    public static bool RemoveRule(AppSettings settings, string process) =>
+        settings.MouseRateRules.RemoveAll(r =>
+            string.Equals(NormalizeName(r.Process), NormalizeName(process), StringComparison.OrdinalIgnoreCase)) > 0;
+
     public static int? FromCode(byte code) =>
         Codes.Where(kv => kv.Value == code).Select(kv => (int?)kv.Key).FirstOrDefault();
 
@@ -45,6 +68,13 @@ public static class MouseRates
             pos = idx + parts[i].Length;
         }
         return parts[^1].Length == 0 || n.EndsWith(parts[^1], StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Rate from a matching per-game rule only (ignores the default).</summary>
+    public static int? ResolveRule(AppSettings settings, string? focusedProcess)
+    {
+        if (string.IsNullOrWhiteSpace(focusedProcess)) return null;
+        return settings.MouseRateRules.FirstOrDefault(r => IsSupported(r.Hz) && Matches(r.Process, focusedProcess))?.Hz;
     }
 
     /// <summary>Rate wanted for the focused process: first matching valid rule, else the default (null = leave as is).</summary>
