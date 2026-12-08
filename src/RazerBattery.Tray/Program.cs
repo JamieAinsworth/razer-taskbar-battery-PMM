@@ -241,6 +241,8 @@ internal sealed class TrayApp : IDisposable
         int? current = _currentHz, baseline = _baselineHz;
         RunHid(() =>
         {
+            try
+            {
             using var transport = HidSharpTransport.TryOpen(out var failure);
             if (transport is null) throw new IOException(failure ?? "Mouse not found");
             var client = new RazerV4Client(transport);
@@ -253,14 +255,26 @@ internal sealed class TrayApp : IDisposable
                 current = client.SetPollingRate(w);
             }
             if (rule is null) baseline = null;
+            }
+            finally { _rateResult = new RateResult(current, baseline); } // readable at shutdown without the UI callback
         }, error =>
         {
-            _currentHz = current;
-            _baselineHz = baseline;
+            ApplyRateResult();
             _rateError = error?.Message;
             if (error is not null) _nextRateAttempt = DateTime.Now.AddSeconds(15);
             RefreshRateMenu();
         });
+    }
+
+    private sealed record RateResult(int? Current, int? Baseline);
+    private volatile RateResult? _rateResult;
+
+    private void ApplyRateResult()
+    {
+        if (_rateResult is not { } r) return;
+        _currentHz = r.Current;
+        _baselineHz = r.Baseline;
+        _rateResult = null;
     }
 
     // Throws if the file can't be read/parsed, leaving the current settings untouched.
@@ -316,7 +330,10 @@ internal sealed class TrayApp : IDisposable
         _lastResult = result;
         _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
         if (_settings.LogCsv)
-            File.AppendAllText(LogPath, BatteryLog.Line(DateTime.Now, reading.RawPercent, result.Percent, reading.Charging));
+        {
+            try { File.AppendAllText(LogPath, BatteryLog.Line(DateTime.Now, reading.RawPercent, result.Percent, reading.Charging)); }
+            catch (Exception logEx) { _icon.Text = $"{text} (log failed: {logEx.Message})".Truncate(127); }
+        }
     }
 
     // If a game override is still active when we quit, put the mouse back to the default/baseline rate.
@@ -390,6 +407,7 @@ internal sealed class TrayApp : IDisposable
         _exiting = true;
         _timer.Stop();
         try { _hidTask.Wait(3000); } catch { /* ignore */ }
+        ApplyRateResult(); // the worker's outcome, since its UI callback will never run
         RestoreRateOnExit();
         _timer.Dispose();
         _icon.Visible = false;

@@ -63,7 +63,18 @@ public sealed class AppSettings
             created.Save(path);
             return created;
         }
-        return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new AppSettings();
+        var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new AppSettings();
+        settings.Validate();
+        return settings;
+    }
+
+    /// <summary>Rejects nulls the JSON binder lets through, so a bad edit never replaces working settings.</summary>
+    public void Validate()
+    {
+        if (MouseRateRules is null || MouseRateRules.Any(r => r is null || r.Process is null))
+            throw new InvalidDataException("MouseRateRules must be a list of { Process, Hz } objects (no nulls).");
+        if (Curve is not null && Curve.Any(p => p is null))
+            throw new InvalidDataException("Curve must be a list of [percent, displayed] pairs (no nulls).");
     }
 
     public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
@@ -126,11 +137,14 @@ public sealed class BatteryCalibrator
         var mapped = ApplyCurve(curve, scaled);
 
         var alpha = Math.Clamp(_s.SmoothingAlpha, 0.01, 1);
-        _smoothed = _smoothed is null ? mapped : _smoothed + alpha * (mapped - _smoothed);
+        // A big jump up while not charging means an unobserved recharge: restart smoothing from the new level
+        // (judged on the unsmoothed reading so smoothing can't hide it).
+        var recharged = !reading.Charging && _last is { } prev && mapped - prev >= 10;
+        _smoothed = _smoothed is null || recharged ? mapped : _smoothed + alpha * (mapped - _smoothed);
         var shown = _smoothed.Value;
 
-        // Never climb while discharging (jitter); big jumps up mean the mouse was recharged, so accept them.
-        if (!reading.Charging && _last is { } last && shown > last && shown - last < 10) shown = last;
+        // Never climb while discharging (jitter).
+        if (!reading.Charging && !recharged && _last is { } last && shown > last) shown = last;
         _last = shown;
 
         TimeSpan? remaining = null;

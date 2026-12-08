@@ -148,6 +148,30 @@ public class CalibrationTests
 public class SchedulingTests
 {
     [Fact]
+    public void Recharge_FromUnsmoothedReading_ResetsSmoothing()
+    {
+        var c = new BatteryCalibrator(new AppSettings { Curve = new() { new[] { 0.0, 0.0 }, new[] { 100.0, 100.0 } }, SmoothingAlpha = 0.5 });
+        Assert.Equal(80, c.Update(new BatteryReading(80, false)).Percent);
+        Assert.Equal(100, c.Update(new BatteryReading(100, false)).Percent);
+        Assert.Equal(100, c.Update(new BatteryReading(100, false)).Percent);
+    }
+
+    [Theory]
+    [InlineData("{\"MouseRateRules\": null}")]
+    [InlineData("{\"MouseRateRules\": [null]}")]
+    [InlineData("{\"Curve\": [null]}")]
+    public void Load_RejectsNullCollections(string json)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, json);
+            Assert.Throws<InvalidDataException>(() => AppSettings.Load(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void NextDue_RetryDeadlineOverridesLongGameInterval()
     {
         var last = new DateTime(2026, 1, 1, 12, 0, 0);
