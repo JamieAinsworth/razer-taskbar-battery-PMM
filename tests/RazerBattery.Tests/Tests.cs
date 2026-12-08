@@ -187,7 +187,8 @@ public class PollRuleTests
     {
         var s = Settings();
         s.PollSeconds = 10;
-        s.PollRules.RemoveAt(2); = Path.GetTempFileName();
+        s.PollRules.RemoveAt(2);
+        var path = Path.GetTempFileName();
         s.Save(path);
         var loaded = AppSettings.Load(path);
         File.Delete(path);
