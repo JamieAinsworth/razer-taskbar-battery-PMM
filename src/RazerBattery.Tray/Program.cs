@@ -86,6 +86,7 @@ internal sealed class TrayApp : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => Application.Exit());
         _icon.ContextMenuStrip = menu;
+        _icon.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
 
         _timer.Interval = 2000;
         _timer.Tick += (_, _) => Tick();
@@ -122,6 +123,23 @@ internal sealed class TrayApp : IDisposable
             i.Checked = i.Tag is int hz && hz == _currentHz;
         _rateMenu.Text = _currentHz is { } c ? $"Mouse polling rate ({c} Hz)" : "Mouse polling rate";
         _rateStatus.Text = _rateError is { } e ? $"Error: {e}".Truncate(60) : "Game rules override the default";
+        _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
+    }
+
+    private CalibratedBattery? _lastResult;
+    private FlyoutForm? _flyout;
+    private DateTime _flyoutHiddenAt = DateTime.MinValue;
+
+    private void ToggleFlyout()
+    {
+        // Clicking the icon deactivates (hides) the flyout first; don't immediately reopen it.
+        if (DateTime.Now - _flyoutHiddenAt < TimeSpan.FromMilliseconds(300)) return;
+        _flyout?.Dispose();
+        _flyout = new FlyoutForm(SetDefaultRate);
+        _flyout.FormClosed += (_, _) => { _flyoutHiddenAt = DateTime.Now; _flyout = null; };
+        _flyout.UpdateState(_lastResult, _currentHz, _rateError);
+        _flyout.ShowNearTray();
+        SyncMouseRate(ForegroundProcessName());
     }
 
     private void SetDefaultRate(int hz)
@@ -182,11 +200,11 @@ internal sealed class TrayApp : IDisposable
 
             var reading = new RazerV4Client(transport).ReadBattery();
             var result = _calibrator.Update(reading);
-            var text = $"Razer Viper V4 Pro: {result.Percent:0}% (mouse reports {result.RawPercent:0}%)"
-                + (result.Charging ? ", charging" : "")
-                + (result.Remaining is { } r ? $", ~{(int)r.TotalHours}h {r.Minutes}m left" : "");
+            var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
             Show(result.Percent.ToString("0"), ColorFor(result), text);
             _lastText = text;
+            _lastResult = result;
+            _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
             if (_settings.LogCsv)
                 File.AppendAllText(LogPath, $"{DateTime.Now:o},{reading.RawPercent:0.0},{result.Percent:0},{reading.Charging}\n");
         }

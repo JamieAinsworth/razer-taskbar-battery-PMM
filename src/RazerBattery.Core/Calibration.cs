@@ -66,7 +66,14 @@ public sealed class AppSettings
     public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
 }
 
-public sealed record CalibratedBattery(double RawPercent, double Percent, bool Charging, TimeSpan? Remaining);
+public sealed record CalibratedBattery(double RawPercent, double Percent, bool Charging, TimeSpan? Remaining)
+{
+    /// <summary>Secondary line: raw mouse %, charging state, runtime estimate.</summary>
+    public string Detail() =>
+        $"mouse reports {RawPercent:0}%"
+        + (Charging ? ", charging" : "")
+        + (Remaining is { } r ? $", ~{(int)r.TotalHours}h {r.Minutes}m left" : "");
+}
 
 /// <summary>
 /// Maps the mouse-reported percentage to one representative of the smaller cell.

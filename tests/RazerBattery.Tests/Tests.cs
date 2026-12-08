@@ -147,6 +147,14 @@ public class CalibrationTests
 
 public class MouseRateTests
 {
+    [Fact]
+    public void Detail_IncludesRawChargingAndRuntime()
+    {
+        var d = new CalibratedBattery(67, 100, true, TimeSpan.FromMinutes(95)).Detail();
+        Assert.Equal("mouse reports 67%, charging, ~1h 35m left", d);
+        Assert.Equal("mouse reports 40%", new CalibratedBattery(40, 50, false, null).Detail());
+    }
+
     private static AppSettings Settings() => new()
     {
         MousePollingHz = 1000,
