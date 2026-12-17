@@ -55,8 +55,6 @@ This is a heuristic: the firmware percentage is built for the stock cell and no 
 
 Why scaling is off by default: Razer firmware most likely derives % from cell voltage, which is already independent of capacity, so scaling by 320/150 made the display read far too low (62% reported showed ~20%). Enable it only if your discharge logs show the reported % really drains against 320 mAh.
 
-## Not verified (no mouse available)
-HidSharp enumeration/feature-report behavior on Windows, real readings, whether Windows exposes the control interface, and the default curve's accuracy. Build and unit tests (protocol framing, calibration, polling-rate commands and rules) pass. Setting the polling rate on a real Viper V4 Pro (wired vs. dongle, and whether 8000 Hz is accepted on the dongle) is unverified.
 
 > **Wireless note:** if the mouse is asleep or out of range the dongle answers with status 0x04; the tray keeps the last value, shows "mouse asleep" in the tooltip and retries within ~15 s. Move the mouse to wake it. Real wireless readings were not verified on hardware.
 
