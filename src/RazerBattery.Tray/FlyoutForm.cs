@@ -108,8 +108,9 @@ internal sealed class FlyoutForm : Form
     {
         base.OnPaintBackground(e);
         if (!_glass) return;
+        // Light extra scrim (the accent already tints); keep the surface see-through.
         e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-        using var tint = new SolidBrush(Theme.GlassTint);
+        using var tint = new SolidBrush(Color.FromArgb(40, 20, 16, 28));
         e.Graphics.FillRectangle(tint, ClientRectangle);
     }
 

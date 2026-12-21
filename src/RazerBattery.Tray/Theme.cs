@@ -50,14 +50,35 @@ internal static class Theme
     {
         // Light theme stays opaque: GDI text with dark glyphs would vanish against the see-through surface.
         if (!Dark || Environment.OSVersion.Version.Build < 22621) return false;
-        var type = 3; // DWMSBT_TRANSIENTWINDOW (acrylic)
-        if (DwmSetWindowAttribute(handle, 38, ref type, sizeof(int)) != 0) return false;
         var m = new Margins { L = -1, R = -1, T = -1, B = -1 };
-        return DwmExtendFrameIntoClientArea(handle, ref m) == 0;
+        if (DwmExtendFrameIntoClientArea(handle, ref m) != 0) return false;
+        // The undocumented accent policy is what the taskbar itself uses; unlike the DWM system backdrop it still
+        // blurs when the Settings > Transparency effects switch is off.
+        if (SetAccent(handle, GlassTint)) return true;
+        var type = 3; // DWMSBT_TRANSIENTWINDOW (acrylic)
+        return DwmSetWindowAttribute(handle, 38, ref type, sizeof(int)) == 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct AccentPolicy { public int State, Flags, GradientColor, AnimationId; }
+    [StructLayout(LayoutKind.Sequential)] private struct WinCompAttrData { public int Attribute; public IntPtr Data; public int Size; }
+    [DllImport("user32.dll")] private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WinCompAttrData data);
+
+    private static bool SetAccent(IntPtr handle, Color tint)
+    {
+        var policy = new AccentPolicy { State = 4, Flags = 2, GradientColor = (tint.A << 24) | (tint.B << 16) | (tint.G << 8) | tint.R }; // ACRYLICBLURBEHIND, ABGR
+        var size = Marshal.SizeOf<AccentPolicy>();
+        var ptr = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(policy, ptr, false);
+            var data = new WinCompAttrData { Attribute = 19, Data = ptr, Size = size }; // WCA_ACCENT_POLICY
+            return SetWindowCompositionAttribute(handle, ref data) != 0;
+        }
+        finally { Marshal.FreeHGlobal(ptr); }
     }
 
     /// <summary>Semi-transparent tint laid over the acrylic so it reads like the taskbar.</summary>
-    public static readonly Color GlassTint = Dark ? Color.FromArgb(150, 24, 20, 32) : Color.FromArgb(150, 245, 245, 248);
+    public static readonly Color GlassTint = Dark ? Color.FromArgb(110, 24, 20, 32) : Color.FromArgb(150, 245, 245, 248);
 
     public static void StyleList(ListView list)
     {
