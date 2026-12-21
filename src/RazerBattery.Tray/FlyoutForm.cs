@@ -110,14 +110,14 @@ internal sealed class FlyoutForm : Form
         if (!_glass) return;
         // Light extra scrim (the accent already tints); keep the surface see-through.
         e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-        using var tint = new SolidBrush(Color.FromArgb(40, 20, 16, 28));
+        using var tint = new SolidBrush(Color.FromArgb(0, 0, 0, 0));
         e.Graphics.FillRectangle(tint, ClientRectangle);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(_glass ? Color.FromArgb(70, Theme.Border) : Theme.Border);
+        using var pen = new Pen(_glass ? Color.FromArgb(45, 255, 255, 255) : Theme.Border);
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 

@@ -78,7 +78,13 @@ internal static class Theme
     }
 
     /// <summary>Semi-transparent tint laid over the acrylic so it reads like the taskbar.</summary>
-    public static readonly Color GlassTint = Dark ? Color.FromArgb(110, 24, 20, 32) : Color.FromArgb(150, 245, 245, 248);
+    // Translucent control fills (white overlays in dark mode) so buttons stay see-through like the Windows start menu.
+    public static readonly Color CtlFill = Dark ? Color.FromArgb(18, 255, 255, 255) : Control;
+    public static readonly Color CtlHover = Dark ? Color.FromArgb(34, 255, 255, 255) : Hover;
+    public static readonly Color CtlDown = Dark ? Color.FromArgb(12, 255, 255, 255) : Border;
+    public static readonly Color CtlBorder = Dark ? Color.FromArgb(26, 255, 255, 255) : Border;
+
+    public static readonly Color GlassTint = Dark ? Color.FromArgb(70, 22, 20, 28) : Color.FromArgb(150, 245, 245, 248);
 
     public static void StyleList(ListView list)
     {
@@ -143,14 +149,14 @@ internal class FluentButton : Button
 
         Color fill, text = Theme.Fg;
         if (Selected) { fill = _down ? Color.FromArgb(220, Theme.Accent) : Theme.Accent; text = Theme.AccentFg; }
-        else if (_down) fill = Theme.Border;
-        else if (_hover) fill = Theme.Hover;
-        else fill = Subtle ? Color.Transparent : Theme.Control;
+        else if (_down) fill = Theme.CtlDown;
+        else if (_hover) fill = Theme.CtlHover;
+        else fill = Subtle ? Color.Transparent : Theme.CtlFill;
 
         var rect = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
         using var path = Theme.Round(rect, 5);
         using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
-        if (!Selected && !Subtle) { using var pen = new Pen(Theme.Border); g.DrawPath(pen, path); }
+        if (!Selected && !Subtle) { using var pen = new Pen(Theme.CtlBorder); g.DrawPath(pen, path); }
         if (Focused && ShowFocusCues) { using var ring = new Pen(Theme.Accent, 2f); g.DrawPath(ring, path); }
         if (Subtle && !Selected) text = Theme.Accent;
         // GDI+ text keeps the alpha channel intact, so it stays visible over the acrylic backdrop.
@@ -180,7 +186,7 @@ internal sealed class BatteryBar : Control
         InvokePaintBackground(this, e);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var track = new RectangleF(0, 0, Width - 1, Height - 1);
-        using (var p = Theme.Round(track, Height / 2f)) using (var b = new SolidBrush(Theme.Border)) g.FillPath(b, p);
+        using (var p = Theme.Round(track, Height / 2f)) using (var b = new SolidBrush(Theme.CtlHover)) g.FillPath(b, p);
         var w = (float)Math.Max(0, Math.Min(100, Percent)) / 100f * track.Width;
         if (w < Height) w = Percent > 0 ? Height : 0;
         if (w <= 0) return;
