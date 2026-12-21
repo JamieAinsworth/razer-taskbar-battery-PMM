@@ -42,57 +42,14 @@ internal static class Theme
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
     }
 
-    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins m);
-    [StructLayout(LayoutKind.Sequential)] private struct Margins { public int L, R, T, B; }
-
-    /// <summary>Windows 11 22H2+ acrylic backdrop behind the whole window. Returns false when unsupported (caller keeps an opaque surface).</summary>
-    public static bool TransparencyEnabled()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        return key?.GetValue("EnableTransparency") is not int v || v != 0;
-    }
-
-    public static bool ApplyAcrylic(IntPtr handle)
-    {
-        // With "Transparency effects" off Windows renders acrylic as a solid colour, so the caller falls back to window opacity.
-        if (!TransparencyEnabled()) return false;
-        // Light theme stays opaque: GDI text with dark glyphs would vanish against the see-through surface.
-        if (!Dark || Environment.OSVersion.Version.Build < 22621) return false;
-        var m = new Margins { L = -1, R = -1, T = -1, B = -1 };
-        if (DwmExtendFrameIntoClientArea(handle, ref m) != 0) return false;
-        // The undocumented accent policy is what the taskbar itself uses; unlike the DWM system backdrop it still
-        // blurs when the Settings > Transparency effects switch is off.
-        if (SetAccent(handle, GlassTint)) return true;
-        var type = 3; // DWMSBT_TRANSIENTWINDOW (acrylic)
-        return DwmSetWindowAttribute(handle, 38, ref type, sizeof(int)) == 0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)] private struct AccentPolicy { public int State, Flags, GradientColor, AnimationId; }
-    [StructLayout(LayoutKind.Sequential)] private struct WinCompAttrData { public int Attribute; public IntPtr Data; public int Size; }
-    [DllImport("user32.dll")] private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WinCompAttrData data);
-
-    private static bool SetAccent(IntPtr handle, Color tint)
-    {
-        var policy = new AccentPolicy { State = 4, Flags = 2, GradientColor = (tint.A << 24) | (tint.B << 16) | (tint.G << 8) | tint.R }; // ACRYLICBLURBEHIND, ABGR
-        var size = Marshal.SizeOf<AccentPolicy>();
-        var ptr = Marshal.AllocHGlobal(size);
-        try
-        {
-            Marshal.StructureToPtr(policy, ptr, false);
-            var data = new WinCompAttrData { Attribute = 19, Data = ptr, Size = size }; // WCA_ACCENT_POLICY
-            return SetWindowCompositionAttribute(handle, ref data) != 0;
-        }
-        finally { Marshal.FreeHGlobal(ptr); }
-    }
-
-    /// <summary>Semi-transparent tint laid over the acrylic so it reads like the taskbar.</summary>
     // Translucent control fills (white overlays in dark mode) so buttons stay see-through like the Windows start menu.
-    public static readonly Color CtlFill = Dark ? Color.FromArgb(18, 255, 255, 255) : Control;
-    public static readonly Color CtlHover = Dark ? Color.FromArgb(34, 255, 255, 255) : Hover;
-    public static readonly Color CtlDown = Dark ? Color.FromArgb(12, 255, 255, 255) : Border;
-    public static readonly Color CtlBorder = Dark ? Color.FromArgb(26, 255, 255, 255) : Border;
+    public static readonly Color CtlFill = Dark ? Color.FromArgb(38, 255, 255, 255) : Control;
+    public static readonly Color CtlHover = Dark ? Color.FromArgb(64, 255, 255, 255) : Hover;
+    public static readonly Color CtlDown = Dark ? Color.FromArgb(50, 255, 255, 255) : Border;
+    public static readonly Color CtlBorder = Dark ? Color.FromArgb(70, 255, 255, 255) : Border;
 
-    public static readonly Color GlassTint = Dark ? Color.FromArgb(70, 22, 20, 28) : Color.FromArgb(150, 245, 245, 248);
+    /// <summary>Tint over the blurred backdrop; dark mirrors the Windhawk Start styler's #25323232.</summary>
+    public static readonly Color GlassTint = Dark ? Color.FromArgb(0x25, 0x32, 0x32, 0x32) : Color.FromArgb(150, 243, 243, 243);
 
     public static void StyleList(ListView list)
     {

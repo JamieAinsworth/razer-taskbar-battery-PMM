@@ -15,7 +15,7 @@ internal sealed class FlyoutForm : Form
     private int S(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
 
     private readonly int _bottomMargin;
-    private bool _glass;
+    private Bitmap? _backdrop; // blurred copy of the screen behind the flyout
 
     public FlyoutForm(Action<int> onRatePicked, Action onManageRules, int bottomMargin = 60)
     {
@@ -100,29 +100,20 @@ internal sealed class FlyoutForm : Form
     {
         base.OnHandleCreated(e);
         Theme.ApplyWindowChrome(Handle);
-        _glass = Theme.ApplyAcrylic(Handle);
-        if (_glass) BackColor = Color.Black; // black is see-through once the frame is extended; the tint is painted below
-        else if (Theme.Dark)
-        {
-            BackColor = Color.FromArgb(22, 20, 28);
-            Opacity = 0.88; // plain see-through surface when the system blur is unavailable
-        }
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
-        if (!_glass) return;
-        // Light extra scrim (the accent already tints); keep the surface see-through.
-        e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-        using var tint = new SolidBrush(Color.FromArgb(0, 0, 0, 0));
+        if (_backdrop is null) return;
+        e.Graphics.DrawImageUnscaled(_backdrop, 0, 0);
+        using var tint = new SolidBrush(Theme.GlassTint);
         e.Graphics.FillRectangle(tint, ClientRectangle);
     }
-
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(_glass ? Color.FromArgb(45, 255, 255, 255) : Theme.Border);
+        using var pen = new Pen(_backdrop is not null ? Color.FromArgb(60, 255, 255, 255) : Theme.Border);
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 
@@ -146,6 +137,7 @@ internal sealed class FlyoutForm : Form
     /// </summary>
     public void ShowNearTray()
     {
+        Opacity = 0; // invisible while the screen behind is captured
         Show();
         var cursor = Cursor.Position;
         var bounds = Screen.FromPoint(cursor).Bounds;
@@ -153,7 +145,17 @@ internal sealed class FlyoutForm : Form
         var x = Math.Clamp(cursor.X - Width / 2, bounds.Left + edge, Math.Max(bounds.Left + edge, bounds.Right - Width - edge));
         var y = Math.Max(bounds.Top + edge, bounds.Bottom - Height - S(_bottomMargin));
         Location = new Point(x, y);
+        _backdrop?.Dispose();
+        _backdrop = Backdrop.Capture(new Rectangle(x, y, Width, Height), bounds, S(60), 25f * DeviceDpi / 96f);
+        Opacity = 1;
+        Invalidate(true);
         Activate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _backdrop?.Dispose();
+        base.Dispose(disposing);
     }
 
     protected override void OnDeactivate(EventArgs e)
