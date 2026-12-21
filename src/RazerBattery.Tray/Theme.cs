@@ -59,7 +59,20 @@ internal static class Theme
         list.Font = Text(9.5f);
         list.FullRowSelect = true;
         list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-        list.HandleCreated += (_, _) => SetWindowTheme(list.Handle, Dark ? "DarkMode_Explorer" : "Explorer", null);
+        list.HandleCreated += (_, _) =>
+        {
+            SetWindowTheme(list.Handle, Dark ? "DarkMode_Explorer" : "Explorer", null);
+        };
+        // Owner-draw only the header so its text and background follow the theme.
+        list.OwnerDraw = true;
+        list.DrawItem += (_, e) => e.DrawDefault = true;
+        list.DrawSubItem += (_, e) => e.DrawDefault = true;
+        list.DrawColumnHeader += (_, e) =>
+        {
+            using (var b = new SolidBrush(Color.FromArgb(Dark ? 36 : 235, Dark ? 36 : 235, Dark ? 36 : 235))) e.Graphics.FillRectangle(b, e.Bounds);
+            var r = Rectangle.Inflate(e.Bounds, -6, 0);
+            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", list.Font, r, Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        };
     }
 
     public static GraphicsPath Round(RectangleF r, float radius)

@@ -13,6 +13,8 @@ internal sealed class RulesForm : Form
     private readonly TextBox _filter = new() { PlaceholderText = "Search running apps", BorderStyle = BorderStyle.FixedSingle, Dock = DockStyle.Fill };
     private readonly Dictionary<int, FluentButton> _rateButtons = new();
     private int _hz = 8000;
+    private Bitmap? _backdrop;
+    private Rectangle _monitor;
 
     private int S(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
 
@@ -23,6 +25,8 @@ internal sealed class RulesForm : Form
         Text = "Game polling-rate rules";
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Bg;
+        DoubleBuffered = true;
+        Opacity = 0; // hidden until the blurred backdrop has been captured
         ForeColor = Theme.Fg;
         Font = Theme.Text(9.5f);
         Padding = new Padding(S(20));
@@ -93,20 +97,25 @@ internal sealed class RulesForm : Form
         Controls.Add(sub);
         Controls.Add(title);
 
+        MakeTransparent(this);
         LoadProcesses();
         LoadRules();
+    }
+
+    private static void MakeTransparent(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is Label or TableLayoutPanel or GlassPanel) c.BackColor = Color.Transparent;
+            MakeTransparent(c);
+        }
     }
 
     // Card with a heading followed by rows: height > 0 fixed, 0 = fill, -1 = auto.
     private Panel Card(string heading, params (Control control, int height)[] rows)
     {
-        var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Padding = new Padding(S(14)) };
-        p.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Theme.Border);
-            e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
-        };
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, BackColor = Theme.Card };
+        var p = new GlassPanel { Dock = DockStyle.Fill, Padding = new Padding(S(14)) };
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         table.Controls.Add(new Label { Text = heading, Font = Theme.Text(10.5f, FontStyle.Bold), AutoSize = true, ForeColor = Theme.Fg, Margin = new Padding(0, 0, 0, S(10)) });
@@ -188,5 +197,62 @@ internal sealed class RulesForm : Form
     {
         base.OnHandleCreated(e);
         Theme.ApplyWindowChrome(Handle);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        CaptureBackdrop();
+        Opacity = 1;
+    }
+
+    // Blur of the whole monitor, drawn offset by the window position so it also lines up after the window is moved.
+    private void CaptureBackdrop()
+    {
+        _monitor = Screen.FromControl(this).Bounds;
+        _backdrop?.Dispose();
+        _backdrop = Backdrop.Capture(_monitor, _monitor, 0, 25f * DeviceDpi / 96f);
+        Invalidate(true);
+    }
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        if (_backdrop is not null) Invalidate(true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        if (_backdrop is null) return;
+        var origin = PointToScreen(Point.Empty);
+        e.Graphics.DrawImageUnscaled(_backdrop, _monitor.X - origin.X, _monitor.Y - origin.Y);
+        using var tint = new SolidBrush(Theme.GlassTint);
+        e.Graphics.FillRectangle(tint, ClientRectangle);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _backdrop?.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>See-through card: a faint white overlay and border over the glass backdrop.</summary>
+internal sealed class GlassPanel : Panel
+{
+    public GlassPanel()
+    {
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Transparent;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var fill = new SolidBrush(Theme.Dark ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255));
+        e.Graphics.FillRectangle(fill, ClientRectangle);
+        using var pen = new Pen(Theme.CtlBorder);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 }

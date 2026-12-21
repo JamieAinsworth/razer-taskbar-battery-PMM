@@ -23,8 +23,8 @@ internal static class Program
             using (var live = new Bitmap(f.Width, f.Height)) { using var lg = Graphics.FromImage(live); lg.CopyFromScreen(f.Location, Point.Empty, f.Size); live.Save(args[1] + "\\fly-live.png"); }
             var s = new AppSettings(); s.MouseRateRules.Add(new MouseRateRule { Process = "cs2", Hz = 8000 });
             var r = new RulesForm(s, () => { });
-            r.Show(); Application.DoEvents();
-            using (var bmp = new Bitmap(r.Width, r.Height)) { r.DrawToBitmap(bmp, new Rectangle(0, 0, r.Width, r.Height)); bmp.Save(args[1] + "\\rules.png"); }
+            r.TopMost = true; r.Show(); Application.DoEvents(); Thread.Sleep(1000); Application.DoEvents();
+            using (var bmp = new Bitmap(r.Width, r.Height)) { using var rg = Graphics.FromImage(bmp); rg.CopyFromScreen(r.Location, Point.Empty, r.Size); bmp.Save(args[1] + "\\rules.png"); }
             return;
         }
         using var mutex = new Mutex(true, "RazerBatteryTray.SingleInstance", out var isNew);
