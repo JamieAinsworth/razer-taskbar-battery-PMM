@@ -52,6 +52,9 @@ public sealed class AppSettings
     /// <summary>Per-application mouse polling rates; the first rule matching the focused process wins.</summary>
     public List<MouseRateRule> MouseRateRules { get; set; } = new();
 
+    /// <summary>Gap (px at 100% scaling) between the flyout and the bottom of the screen, so it clears an auto-hidden taskbar.</summary>
+    public int FlyoutBottomMargin { get; set; } = 60;
+
     public bool LogCsv { get; set; } = false;
 
     private static readonly JsonSerializerOptions Json = new()

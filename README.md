@@ -77,3 +77,7 @@ Run `powershell -ExecutionPolicy Bypass -File scripts\Install-Shortcut.ps1` afte
 ## Battery profile (stock vs mod cell)
 
 Right-click the tray icon > **Battery profile** > *Stock battery (no calibration)* or *150 mAh mod (calibrated)*. The choice is saved as `batteryProfile` (`Stock` or `Mod`) in `settings.json` and applies immediately. Stock shows exactly the percentage the mouse reports (no remap, curve or smoothing). Stock is also used automatically whenever `modCapacityMah` equals `stockCapacityMah`. Default is `Mod`.
+
+## Flyout position and backdrop
+
+The flyout is placed using the full monitor bounds (not the working area), centred on the tray icon click and clamped to the screen, with `flyoutBottomMargin` pixels (default 60 at 100% scaling, DPI-scaled) above the bottom edge. This keeps it clear of an auto-hidden taskbar or one hidden by a Windhawk mod. On Windows 11 22H2+ with the dark theme it uses an acrylic backdrop with a translucent dark tint and rounded corners; otherwise (light theme, older Windows) it falls back to an opaque Windows 11 style surface. `--snapshot <dir>` also writes `fly-live.png`, a real screen capture of the flyout.

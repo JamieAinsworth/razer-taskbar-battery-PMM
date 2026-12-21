@@ -18,6 +18,9 @@ internal static class Program
             f.UpdateState(new CalibratedBattery(67, 100, false, TimeSpan.FromMinutes(95)), 4000, null);
             f.Show(); Application.DoEvents();
             using (var bmp = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height)); bmp.Save(args[1] + "\\fly.png"); }
+            // Live capture of the real screen (includes the acrylic backdrop, which DrawToBitmap can't see).
+            f.ShowNearTray(); Application.DoEvents(); Thread.Sleep(800); Application.DoEvents();
+            using (var live = new Bitmap(f.Width, f.Height)) { using var lg = Graphics.FromImage(live); lg.CopyFromScreen(f.Location, Point.Empty, f.Size); live.Save(args[1] + "\\fly-live.png"); }
             var s = new AppSettings(); s.MouseRateRules.Add(new MouseRateRule { Process = "cs2", Hz = 8000 });
             var r = new RulesForm(s, () => { });
             r.Show(); Application.DoEvents();
@@ -228,7 +231,7 @@ internal sealed class TrayApp : IDisposable
         // Clicking the icon deactivates (hides) the flyout first; don't immediately reopen it.
         if (DateTime.Now - _flyoutHiddenAt < TimeSpan.FromMilliseconds(300)) return;
         _flyout?.Dispose();
-        _flyout = new FlyoutForm(SetDefaultRate, ManageRules);
+        _flyout = new FlyoutForm(SetDefaultRate, ManageRules, _settings.FlyoutBottomMargin);
         _flyout.FormClosed += (_, _) => { _flyoutHiddenAt = DateTime.Now; _flyout = null; };
         _flyout.UpdateState(_lastResult, _currentHz, _rateError);
         _flyout.ShowNearTray();

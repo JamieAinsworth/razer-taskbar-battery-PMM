@@ -42,6 +42,23 @@ internal static class Theme
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
     }
 
+    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins m);
+    [StructLayout(LayoutKind.Sequential)] private struct Margins { public int L, R, T, B; }
+
+    /// <summary>Windows 11 22H2+ acrylic backdrop behind the whole window. Returns false when unsupported (caller keeps an opaque surface).</summary>
+    public static bool ApplyAcrylic(IntPtr handle)
+    {
+        // Light theme stays opaque: GDI text with dark glyphs would vanish against the see-through surface.
+        if (!Dark || Environment.OSVersion.Version.Build < 22621) return false;
+        var type = 3; // DWMSBT_TRANSIENTWINDOW (acrylic)
+        if (DwmSetWindowAttribute(handle, 38, ref type, sizeof(int)) != 0) return false;
+        var m = new Margins { L = -1, R = -1, T = -1, B = -1 };
+        return DwmExtendFrameIntoClientArea(handle, ref m) == 0;
+    }
+
+    /// <summary>Semi-transparent tint laid over the acrylic so it reads like the taskbar.</summary>
+    public static readonly Color GlassTint = Dark ? Color.FromArgb(150, 24, 20, 32) : Color.FromArgb(150, 245, 245, 248);
+
     public static void StyleList(ListView list)
     {
         list.BorderStyle = BorderStyle.None;
@@ -78,6 +95,7 @@ internal class FluentButton : Button
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
             | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
         UseVisualStyleBackColor = false;
+        BackColor = Color.Transparent;
         TabStop = true;
         Cursor = Cursors.Hand;
         Font = Theme.Text(9.5f);
@@ -98,7 +116,7 @@ internal class FluentButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        InvokePaintBackground(this, e);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
@@ -114,8 +132,11 @@ internal class FluentButton : Button
         if (!Selected && !Subtle) { using var pen = new Pen(Theme.Border); g.DrawPath(pen, path); }
         if (Focused && ShowFocusCues) { using var ring = new Pen(Theme.Accent, 2f); g.DrawPath(ring, path); }
         if (Subtle && !Selected) text = Theme.Accent;
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        // GDI+ text keeps the alpha channel intact, so it stays visible over the acrylic backdrop.
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        using var tb = new SolidBrush(text);
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        g.DrawString(Text, Font, tb, ClientRectangle, sf);
     }
 }
 
@@ -127,14 +148,15 @@ internal sealed class BatteryBar : Control
 
     public BatteryBar()
     {
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
         Height = 8;
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        InvokePaintBackground(this, e);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var track = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var p = Theme.Round(track, Height / 2f)) using (var b = new SolidBrush(Theme.Border)) g.FillPath(b, p);
