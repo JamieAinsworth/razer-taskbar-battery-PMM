@@ -35,6 +35,9 @@ internal static class Program
         Application.ThreadException += (_, e) => TrayApp.WriteDiag("UI exception: " + e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => TrayApp.WriteDiag("FATAL: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { TrayApp.WriteDiag("Task exception: " + e.Exception); e.SetObserved(); };
+        TrayApp.WriteDiag($"start pid {Environment.ProcessId}");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => TrayApp.WriteDiag("exit (process ending normally)");
+        Microsoft.Win32.SystemEvents.SessionEnding += (_, e) => TrayApp.WriteDiag($"session ending: {e.Reason}");
         using var app = new TrayApp();
         Application.Run();
     }
@@ -55,15 +58,24 @@ internal sealed class TrayApp : IDisposable
     private readonly RazerSession _session;
 
     // Underlying HID errors (with HRESULT) for diagnosing intermittent link problems; trimmed when large.
+    private static readonly object DiagLock = new();
+
     internal static void WriteDiag(string message)
     {
         try
+        {
+            lock (DiagLock) { WriteDiagLocked(message); }
+        }
+        catch { /* diagnostics must never break the app */ }
+    }
+
+    private static void WriteDiagLocked(string message)
+    {
         {
             var info = new FileInfo(DiagPath);
             if (info.Exists && info.Length > 256 * 1024) File.Delete(DiagPath);
             File.AppendAllText(DiagPath, $"{DateTime.Now:o} {message}{Environment.NewLine}");
         }
-        catch { /* diagnostics must never break the app */ }
     }
 
     private readonly NotifyIcon _icon = new() { Visible = true };
@@ -75,6 +87,9 @@ internal sealed class TrayApp : IDisposable
 
     private DateTime _lastPoll = DateTime.MinValue;
     private string? _lastText;
+    private BatteryReading? _lastReading; // last raw device reading, re-mapped when the profile changes
+    private string? _staleWhy; // set while the last device read failed
+    private bool _pollPending; // a poll was requested while device work was busy
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -194,6 +209,16 @@ internal sealed class TrayApp : IDisposable
         catch (Exception ex) { _icon.ShowBalloonTip(3000, "Razer battery", $"Could not save settings: {ex.Message}", ToolTipIcon.Warning); }
         _calibrator = new BatteryCalibrator(_settings);
         RefreshProfileMenu();
+        // Re-map the cached raw reading right away (keeping any stale marker), then refresh from the device.
+        if (_lastReading is { } cached)
+        {
+            var res = _calibrator.Update(cached);
+            var text = $"Razer Viper V4 Pro: {res.Percent:0}% ({res.Detail()})";
+            Show(res.Percent.ToString("0"), ColorFor(res), _staleWhy is null ? text : $"{text} - stale ({_staleWhy})", res.Charging);
+            _lastText = text;
+            _lastResult = res;
+            _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
+        }
         Poll();
     }
 
@@ -280,7 +305,12 @@ internal sealed class TrayApp : IDisposable
         {
             Exception? error = null;
             try { work(); } catch (Exception ex) { error = ex; }
-            ui.Post(_ => { _hidBusy = false; done(error); }, null);
+            ui.Post(_ =>
+            {
+                _hidBusy = false;
+                done(error);
+                if (_pollPending && !_hidBusy) { _pollPending = false; Poll(); }
+            }, null);
         });
     }
 
@@ -355,7 +385,9 @@ internal sealed class TrayApp : IDisposable
     // The HID read can take seconds, so it runs off the UI thread and the result is applied back on it.
     private void Poll()
     {
-        if (_exiting || _hidBusy) return;
+        if (_exiting) return;
+        if (_hidBusy) { _pollPending = true; return; }
+        _pollPending = false;
         _lastPoll = DateTime.Now;
         _retryAt = null;
         BatteryReading? reading = null;
@@ -374,13 +406,16 @@ internal sealed class TrayApp : IDisposable
             if (!asleep) WriteDiag($"battery read failed: {(error is null ? "no reading" : RazerSession.Describe(error))}");
             if (_lastText is null) Show(asleep ? "--" : "!", Color.Gray, asleep ? "Mouse not responding (asleep or out of range)" : $"Battery read failed: {error?.Message}");
             else _icon.Text = $"{_lastText} - stale ({why})".Truncate(127);
+            _staleWhy = why;
             return;
         }
         _retryAt = null;
+        _staleWhy = null;
         var result = _calibrator.Update(reading);
         var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
         Show(result.Percent.ToString("0"), ColorFor(result), text, result.Charging);
-        NotifyIfFull(result);
+        NotifyIfFull(reading);
+        _lastReading = reading;
         _lastText = text;
         _lastResult = result;
         _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
@@ -391,17 +426,14 @@ internal sealed class TrayApp : IDisposable
         }
     }
 
-    private bool _fullNotified;
+    private readonly FullChargeDetector _fullCharge = new();
 
     // Fires once per charge: at 100% while charging, or when charging stops near full.
-    private void NotifyIfFull(CalibratedBattery r)
+    // Judged on a freshly calibrated (unsmoothed) reading so the display's never-climb clamp can't hide completion.
+    private void NotifyIfFull(BatteryReading reading)
     {
-        var wasCharging = _lastResult?.Charging == true;
-        if (r.Percent < 95 || (r.Charging && !wasCharging && r.Percent < 99.5)) _fullNotified = false;
-        var full = (r.Charging && r.Percent >= 99.5) || (wasCharging && !r.Charging && r.Percent >= 97);
-        if (!full || _fullNotified) return;
-        _fullNotified = true;
-        if (_settings.NotifyWhenFull) _icon.ShowBalloonTip(5000, "Razer battery", "Mouse is fully charged.", ToolTipIcon.Info);
+        var r = new BatteryCalibrator(_settings).Update(reading);
+        if (_fullCharge.Update(r.Percent, r.Charging) && _settings.NotifyWhenFull) _icon.ShowBalloonTip(5000, "Razer battery", "Mouse is fully charged.", ToolTipIcon.Info);
     }
 
     // If a game override is still active when we quit, put the mouse back to the default/baseline rate.

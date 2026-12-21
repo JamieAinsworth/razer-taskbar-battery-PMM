@@ -211,15 +211,21 @@ internal sealed class RulesForm : Form
         var area = new Rectangle(PointToScreen(Point.Empty), ClientSize);
         _backdrop?.Dispose();
         _backdrop = Backdrop.Capture(area, Screen.FromControl(this).Bounds, S(60), 25f * DeviceDpi / 96f);
+        _tint = TintFor(_backdrop);
         Invalidate(true);
     }
+
+    private Color _tint = Theme.GlassTint;
+
+    private static Color TintFor(Bitmap? b) =>
+        b is null || !Theme.Dark ? Theme.GlassTint : Color.FromArgb(Backdrop.DarkTintAlpha(b, Theme.GlassTint.A), 20, 20, 20);
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
         if (_backdrop is null) return;
         e.Graphics.DrawImage(_backdrop, ClientRectangle); // stretched if the window is resized
-        using var tint = new SolidBrush(Theme.GlassTint);
+        using var tint = new SolidBrush(_tint);
         e.Graphics.FillRectangle(tint, ClientRectangle);
     }
 

@@ -102,12 +102,17 @@ internal sealed class FlyoutForm : Form
         Theme.ApplyWindowChrome(Handle);
     }
 
+    private Color _tint = Theme.GlassTint;
+
+    private static Color TintFor(Bitmap? b) =>
+        b is null || !Theme.Dark ? Theme.GlassTint : Color.FromArgb(Backdrop.DarkTintAlpha(b, Theme.GlassTint.A), 20, 20, 20);
+
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
         if (_backdrop is null) return;
         e.Graphics.DrawImageUnscaled(_backdrop, 0, 0);
-        using var tint = new SolidBrush(Theme.GlassTint);
+        using var tint = new SolidBrush(_tint);
         e.Graphics.FillRectangle(tint, ClientRectangle);
     }
     protected override void OnPaint(PaintEventArgs e)
@@ -147,6 +152,7 @@ internal sealed class FlyoutForm : Form
         Location = new Point(x, y);
         _backdrop?.Dispose();
         _backdrop = Backdrop.Capture(new Rectangle(x, y, Width, Height), bounds, S(60), 25f * DeviceDpi / 96f);
+        _tint = TintFor(_backdrop);
         Opacity = 1;
         Invalidate(true);
         Activate();

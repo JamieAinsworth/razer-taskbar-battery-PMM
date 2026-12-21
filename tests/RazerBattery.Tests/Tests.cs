@@ -398,3 +398,45 @@ public class ProfileTests
     public void ModProfileStillCalibrates() =>
         Assert.NotEqual(65, new BatteryCalibrator(new AppSettings()).Update(new BatteryReading(65, false)).Percent);
 }
+
+public class FullChargeDetectorTests
+{
+    [Fact]
+    public void Fires_when_charging_reaches_full_only_once()
+    {
+        var d = new FullChargeDetector();
+        Assert.False(d.Update(80, true));
+        Assert.True(d.Update(100, true));
+        Assert.False(d.Update(100, true));
+    }
+
+    [Fact]
+    public void Fires_when_charging_stops_near_full_after_a_lower_charging_sample()
+    {
+        var d = new FullChargeDetector();
+        Assert.False(d.Update(96, true));
+        Assert.True(d.Update(100, false));
+    }
+
+    [Fact]
+    public void Rearms_after_discharging_below_threshold()
+    {
+        var d = new FullChargeDetector();
+        d.Update(99, true); d.Update(100, true);
+        Assert.False(d.Update(90, false));
+        Assert.False(d.Update(94, true));
+        Assert.True(d.Update(100, true));
+    }
+
+    [Fact]
+    public void Calibrated_unsmoothed_reading_reaches_full_where_smoothed_display_would_not()
+    {
+        var s = new AppSettings { BatteryProfile = "Mod", FullAtReportedPercent = 100 };
+        var display = new BatteryCalibrator(s);
+        display.Update(new BatteryReading(96, true));
+        Assert.True(display.Update(new BatteryReading(100, false)).Percent < 99);
+        var d = new FullChargeDetector();
+        d.Update(new BatteryCalibrator(s).Update(new BatteryReading(96, true)).Percent, true);
+        Assert.True(d.Update(new BatteryCalibrator(s).Update(new BatteryReading(100, false)).Percent, false));
+    }
+}

@@ -11,6 +11,24 @@ internal static class Backdrop
 {
     private const int Down = 4; // blur at 1/4 resolution: cheap and smooth
 
+    /// <summary>Dark-mode tint alpha needed so white text keeps contrast over a bright backdrop (90th-percentile luminance).</summary>
+    public static int DarkTintAlpha(Bitmap backdrop, int baseAlpha)
+    {
+        var lum = new List<double>();
+        for (var y = 2; y < backdrop.Height; y += Math.Max(1, backdrop.Height / 12))
+            for (var x = 2; x < backdrop.Width; x += Math.Max(1, backdrop.Width / 12))
+            {
+                var c = backdrop.GetPixel(x, y);
+                lum.Add(0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B);
+            }
+        if (lum.Count == 0) return baseAlpha;
+        lum.Sort();
+        var l = lum[(int)(lum.Count * 0.9)];
+        // Tint colour is ~20 grey; target an effective background of at most ~100 (>= 5:1 with white text).
+        var needed = l <= 100 ? 0 : (l - 100) / (l - 20);
+        return Math.Clamp((int)Math.Ceiling(needed * 255), baseAlpha, 235);
+    }
+
     /// <summary>Returns the blurred screen content under <paramref name="area"/>, or null if the capture fails.</summary>
     public static Bitmap? Capture(Rectangle area, Rectangle monitor, int pad, float sigmaPx)
     {
