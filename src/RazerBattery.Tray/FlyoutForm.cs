@@ -102,6 +102,11 @@ internal sealed class FlyoutForm : Form
         Theme.ApplyWindowChrome(Handle);
         _glass = Theme.ApplyAcrylic(Handle);
         if (_glass) BackColor = Color.Black; // black is see-through once the frame is extended; the tint is painted below
+        else if (Theme.Dark)
+        {
+            BackColor = Color.FromArgb(22, 20, 28);
+            Opacity = 0.88; // plain see-through surface when the system blur is unavailable
+        }
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)

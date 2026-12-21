@@ -46,8 +46,16 @@ internal static class Theme
     [StructLayout(LayoutKind.Sequential)] private struct Margins { public int L, R, T, B; }
 
     /// <summary>Windows 11 22H2+ acrylic backdrop behind the whole window. Returns false when unsupported (caller keeps an opaque surface).</summary>
+    public static bool TransparencyEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        return key?.GetValue("EnableTransparency") is not int v || v != 0;
+    }
+
     public static bool ApplyAcrylic(IntPtr handle)
     {
+        // With "Transparency effects" off Windows renders acrylic as a solid colour, so the caller falls back to window opacity.
+        if (!TransparencyEnabled()) return false;
         // Light theme stays opaque: GDI text with dark glyphs would vanish against the see-through surface.
         if (!Dark || Environment.OSVersion.Version.Build < 22621) return false;
         var m = new Margins { L = -1, R = -1, T = -1, B = -1 };
