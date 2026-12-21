@@ -26,7 +26,7 @@ internal sealed class FlyoutForm : Form
         StartPosition = FormStartPosition.Manual;
         BackColor = Theme.Bg;
         ForeColor = Theme.Fg;
-        Font = Theme.Text(9.5f);
+        Font = Theme.Text(10f);
         Padding = new Padding(S(20));
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -45,12 +45,12 @@ internal sealed class FlyoutForm : Form
 
         _percent = Make("--", Theme.Fg, Theme.Display(32));
         _state = Make("", Theme.Sub);
-        _status = Make("", Theme.Bad, Theme.Text(9f), S(8));
+        _status = Make("", Theme.Bad, Theme.Text(10f), S(8));
         _bar.Width = width;
         _bar.Margin = new Padding(0, S(8), 0, S(8));
 
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Color.Transparent };
-        panel.Controls.Add(Make("Razer Viper V4 Pro", Theme.Sub, Theme.Text(9f)));
+        panel.Controls.Add(Make("Razer Viper V4 Pro", Theme.Sub, Theme.Text(10f)));
 
         panel.Controls.Add(_percent);
         panel.Controls.Add(_state);

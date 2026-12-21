@@ -15,7 +15,7 @@ internal static class Theme
     public static readonly Color Card = Dark ? Color.FromArgb(43, 43, 43) : Color.White;
     public static readonly Color Border = Dark ? Color.FromArgb(62, 62, 62) : Color.FromArgb(224, 224, 224);
     public static readonly Color Fg = Dark ? Color.White : Color.FromArgb(26, 26, 26);
-    public static readonly Color Sub = Dark ? Color.FromArgb(170, 170, 170) : Color.FromArgb(96, 96, 96);
+    public static readonly Color Sub = Dark ? Color.FromArgb(205, 205, 205) : Color.FromArgb(70, 70, 70);
     public static readonly Color Control = Dark ? Color.FromArgb(55, 55, 55) : Color.FromArgb(251, 251, 251);
     public static readonly Color Hover = Dark ? Color.FromArgb(68, 68, 68) : Color.FromArgb(240, 240, 240);
     public static readonly Color Accent = Dark ? Color.FromArgb(96, 205, 255) : Color.FromArgb(0, 103, 192);
@@ -56,7 +56,7 @@ internal static class Theme
         list.BorderStyle = BorderStyle.None;
         list.BackColor = Card;
         list.ForeColor = Fg;
-        list.Font = Text(9.5f);
+        list.Font = Text(10f);
         list.FullRowSelect = true;
         list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
         list.HandleCreated += (_, _) =>
@@ -103,7 +103,7 @@ internal class FluentButton : Button
         BackColor = Color.Transparent;
         TabStop = true;
         Cursor = Cursors.Hand;
-        Font = Theme.Text(9.5f);
+        Font = new Font("Segoe UI Semibold", 10f);
         Height = 36;
     }
 
@@ -138,7 +138,7 @@ internal class FluentButton : Button
         if (Focused && ShowFocusCues) { using var ring = new Pen(Theme.Accent, 2f); g.DrawPath(ring, path); }
         if (Subtle && !Selected) text = Theme.Accent;
         // GDI+ text keeps the alpha channel intact, so it stays visible over the acrylic backdrop.
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
         using var tb = new SolidBrush(text);
         using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
         g.DrawString(Text, Font, tb, ClientRectangle, sf);

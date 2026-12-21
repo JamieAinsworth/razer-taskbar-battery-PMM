@@ -27,7 +27,7 @@ internal sealed class RulesForm : Form
         DoubleBuffered = true;
         Opacity = 0; // hidden until the blurred backdrop has been captured
         ForeColor = Theme.Fg;
-        Font = Theme.Text(9.5f);
+        Font = Theme.Text(10f);
         Padding = new Padding(S(20));
         MinimumSize = new Size(S(720), S(460));
         Size = new Size(S(820), S(540));
