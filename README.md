@@ -73,3 +73,7 @@ HID access is serialised and retried (3 attempts, fresh handle each time). If th
 ## Launching on demand
 
 Run `powershell -ExecutionPolicy Bypass -File scripts\Install-Shortcut.ps1` after a Release build to create `Razer Battery Tray` shortcuts on the Desktop and in the Start Menu (search for it in Start). Pass `-Exe <path>` for a published build. The app is single-instance, so launching it again is harmless.
+
+## Battery profile (stock vs mod cell)
+
+Right-click the tray icon > **Battery profile** > *Stock battery (no calibration)* or *150 mAh mod (calibrated)*. The choice is saved as `batteryProfile` (`Stock` or `Mod`) in `settings.json` and applies immediately. Stock shows exactly the percentage the mouse reports (no remap, curve or smoothing). Stock is also used automatically whenever `modCapacityMah` equals `stockCapacityMah`. Default is `Mod`.

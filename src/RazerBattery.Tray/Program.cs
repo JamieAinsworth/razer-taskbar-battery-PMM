@@ -131,6 +131,7 @@ internal sealed class TrayApp : IDisposable
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Refresh now", null, (_, _) => Poll());
+        BuildProfileMenu(menu);
         BuildRateMenu(menu);
         menu.Items.Add("Game rules...", null, (_, _) => ManageRules());
         menu.Items.Add("Edit settings.json", null, (_, _) => Process.Start(new ProcessStartInfo(SettingsPath) { UseShellExecute = true }));
@@ -160,6 +161,38 @@ internal sealed class TrayApp : IDisposable
     private int? _baselineHz; // rate before a game rule took over
     private string? _rateError;
     private DateTime _nextRateAttempt = DateTime.MinValue;
+
+    private readonly ToolStripMenuItem _stockItem = new("Stock battery (no calibration)");
+    private readonly ToolStripMenuItem _modItem = new("150 mAh mod (calibrated)");
+
+    private void BuildProfileMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Battery profile");
+        _stockItem.Click += (_, _) => SetProfile("Stock");
+        _modItem.Click += (_, _) => SetProfile("Mod");
+        parent.DropDownItems.AddRange(new ToolStripItem[] { _stockItem, _modItem });
+        parent.DropDownOpening += (_, _) => RefreshProfileMenu();
+        menu.Items.Add(parent);
+        RefreshProfileMenu();
+    }
+
+    private void RefreshProfileMenu()
+    {
+        _stockItem.Checked = _settings.IsStockProfile;
+        _modItem.Checked = !_settings.IsStockProfile;
+    }
+
+    private void SetProfile(string profile)
+    {
+        _settings.BatteryProfile = profile;
+        if (profile == "Mod" && _settings.ModCapacityMah == _settings.StockCapacityMah)
+            _icon.ShowBalloonTip(3000, "Razer battery", "modCapacityMah equals stockCapacityMah, so no calibration is applied. Edit settings.json.", ToolTipIcon.Info);
+        try { _settings.Save(SettingsPath); _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath); }
+        catch (Exception ex) { _icon.ShowBalloonTip(3000, "Razer battery", $"Could not save settings: {ex.Message}", ToolTipIcon.Warning); }
+        _calibrator = new BatteryCalibrator(_settings);
+        RefreshProfileMenu();
+        Poll();
+    }
 
     private void BuildRateMenu(ContextMenuStrip menu)
     {

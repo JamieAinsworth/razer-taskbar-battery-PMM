@@ -12,6 +12,13 @@ public sealed class AppSettings
     /// <summary>Capacity of the cell fitted in the mod (mAh).</summary>
     public double ModCapacityMah { get; set; } = 150;
 
+    /// <summary>"Mod" (default) applies the calibration below; "Stock" shows the mouse's reported % unchanged.</summary>
+    public string BatteryProfile { get; set; } = "Mod";
+
+    /// <summary>True when no remapping should happen: profile is Stock, or the mod cell is the stock capacity.</summary>
+    public bool IsStockProfile =>
+        string.Equals(BatteryProfile, "Stock", StringComparison.OrdinalIgnoreCase) || ModCapacityMah == StockCapacityMah;
+
     /// <summary>Reported % the mouse shows when this cell is fully charged; that reading is shown as 100%.</summary>
     public double FullAtReportedPercent { get; set; } = 100;
 
@@ -127,6 +134,13 @@ public sealed class BatteryCalibrator
 
     public CalibratedBattery Update(BatteryReading reading)
     {
+        if (_s.IsStockProfile)
+        {
+            _smoothed = _last = null;
+            var raw = Clamp(reading.RawPercent);
+            TimeSpan? left = _s.StockRuntimeHours > 0 && !reading.Charging ? TimeSpan.FromHours(_s.StockRuntimeHours * raw / 100.0) : null;
+            return new CalibratedBattery(reading.RawPercent, Math.Round(raw), reading.Charging, left);
+        }
         var scaled = _s.FullAtReportedPercent is > 0 and < 100
             ? Clamp(reading.RawPercent * 100 / _s.FullAtReportedPercent)
             : reading.RawPercent;

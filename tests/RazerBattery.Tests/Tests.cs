@@ -381,3 +381,20 @@ public class PollingRateProtocolTests
         Assert.Throws<InvalidOperationException>(() => new RazerV4Client(t, busyDelay: TimeSpan.Zero).SetPollingRate(4000, settleMs: 0));
     }
 }
+public class ProfileTests
+{
+    [Theory]
+    [InlineData("Stock", 320, 150)]
+    [InlineData("Mod", 320, 320)]
+    public void StockProfileShowsRawPercent(string profile, double stock, double mod)
+    {
+        var s = new AppSettings { BatteryProfile = profile, StockCapacityMah = stock, ModCapacityMah = mod, FullAtReportedPercent = 67, ScaleToCapacity = true };
+        var c = new BatteryCalibrator(s);
+        foreach (var raw in new[] { 65.0, 66.0, 64.0, 90.0 })
+            Assert.Equal(raw, c.Update(new BatteryReading(raw, false)).Percent);
+    }
+
+    [Fact]
+    public void ModProfileStillCalibrates() =>
+        Assert.NotEqual(65, new BatteryCalibrator(new AppSettings()).Update(new BatteryReading(65, false)).Percent);
+}
