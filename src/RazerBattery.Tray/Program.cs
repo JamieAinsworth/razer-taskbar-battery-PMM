@@ -21,7 +21,6 @@ internal static class Program
             // Live capture of the real screen (includes the acrylic backdrop, which DrawToBitmap can't see).
             f.ShowNearTray(); Application.DoEvents(); Thread.Sleep(800); Application.DoEvents();
             using (var live = new Bitmap(f.Width, f.Height)) { using var lg = Graphics.FromImage(live); lg.CopyFromScreen(f.Location, Point.Empty, f.Size); live.Save(args[1] + "\\fly-live.png"); }
-            using (var sheet = new Bitmap(260, 70)) { using var sg = Graphics.FromImage(sheet); sg.Clear(Color.FromArgb(40, 40, 40)); var ix = 6; foreach (var ch in new[] { false, true }) foreach (var p in new[] { "20", "74" }) { using var ic = TrayApp.Render(p, Color.Lime, ch); sg.DrawImage(ic.ToBitmap(), new Rectangle(ix, 6, 56, 56)); ix += 64; } sheet.Save(args[1] + "\\icons.png"); }
             var s = new AppSettings(); s.MouseRateRules.Add(new MouseRateRule { Process = "cs2", Hz = 8000 });
             var r = new RulesForm(s, () => { });
             r.Show(); Application.DoEvents();
@@ -428,21 +427,13 @@ internal sealed class TrayApp : IDisposable
             // Battery glyph: outline + terminal cap, filled in proportion to the level, number on top.
             var level = int.TryParse(label, out var pct) ? Math.Clamp(pct, 0, 100) / 100f : 0f;
             using var outline = new Pen(Color.White, 2f);
-            using var fill = new SolidBrush(Color.FromArgb(235, 235, 235));
+            using var fill = new SolidBrush(charging ? Color.FromArgb(46, 204, 64) : Color.FromArgb(235, 235, 235));
             g.FillRectangle(Brushes.White, 12, 1, 8, 4);
             var body = new Rectangle(7, 4, 18, 26);
             var inner = body.Height - 3;
             var h = (int)Math.Round(inner * level);
             g.FillRectangle(fill, body.X + 2, body.Y + 2 + inner - h, body.Width - 3, h);
             g.DrawRectangle(outline, body);
-            if (charging)
-            {
-                // Lightning bolt: green fill with a dark edge so it reads on both the filled and empty parts.
-                var bolt = new PointF[] { new(17, 6), new(10, 18), new(15, 18), new(13, 28), new(22, 15), new(17, 15), new(19, 6) };
-                using var edge = new Pen(Color.FromArgb(30, 30, 30), 2f) { LineJoin = LineJoin.Round };
-                g.DrawPolygon(edge, bolt);
-                g.FillPolygon(Brushes.LimeGreen, bolt);
-            }
         }
         var handle = bmp.GetHicon();
         try { return (Icon)Icon.FromHandle(handle).Clone(); }

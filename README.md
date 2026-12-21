@@ -82,4 +82,4 @@ Right-click the tray icon > **Battery profile** > *Stock battery (no calibration
 
 The flyout is placed using the full monitor bounds (not the working area), centred on the tray icon click and clamped to the screen, with `flyoutBottomMargin` pixels (default 60 at 100% scaling, DPI-scaled) above the bottom edge. This keeps it clear of an auto-hidden taskbar or one hidden by a Windhawk mod. The backdrop mimics the Windhawk Windows 11 Start menu styler (`WindhawkBlur BlurAmount=25`, tint `#25323232`): when the flyout opens, the screen behind it is captured, blurred and drawn under a light tint, with translucent white button fills and thin light borders. Because it is self-rendered it works even when Windows' *Transparency effects* setting is off; the blur is a snapshot taken at open time. Light theme uses a lighter tint. `--snapshot <dir>` also writes `fly-live.png`, a real screen capture of the flyout.
 
-While the mouse is charging, the tray icon shows a green lightning bolt over the battery glyph.
+While the mouse is charging, the tray icon fills the battery glyph green instead of white.
