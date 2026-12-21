@@ -14,7 +14,6 @@ internal sealed class RulesForm : Form
     private readonly Dictionary<int, FluentButton> _rateButtons = new();
     private int _hz = 8000;
     private Bitmap? _backdrop;
-    private Rectangle _monitor;
 
     private int S(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
 
@@ -206,27 +205,20 @@ internal sealed class RulesForm : Form
         Opacity = 1;
     }
 
-    // Blur of the whole monitor, drawn offset by the window position so it also lines up after the window is moved.
+    // Blur of the area behind the window at open time. It moves with the window (no repaint while dragging), which keeps dragging smooth.
     private void CaptureBackdrop()
     {
-        _monitor = Screen.FromControl(this).Bounds;
+        var area = new Rectangle(PointToScreen(Point.Empty), ClientSize);
         _backdrop?.Dispose();
-        _backdrop = Backdrop.Capture(_monitor, _monitor, 0, 25f * DeviceDpi / 96f);
+        _backdrop = Backdrop.Capture(area, Screen.FromControl(this).Bounds, S(60), 25f * DeviceDpi / 96f);
         Invalidate(true);
-    }
-
-    protected override void OnLocationChanged(EventArgs e)
-    {
-        base.OnLocationChanged(e);
-        if (_backdrop is not null) Invalidate(true);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
         if (_backdrop is null) return;
-        var origin = PointToScreen(Point.Empty);
-        e.Graphics.DrawImageUnscaled(_backdrop, _monitor.X - origin.X, _monitor.Y - origin.Y);
+        e.Graphics.DrawImage(_backdrop, ClientRectangle); // stretched if the window is resized
         using var tint = new SolidBrush(Theme.GlassTint);
         e.Graphics.FillRectangle(tint, ClientRectangle);
     }
