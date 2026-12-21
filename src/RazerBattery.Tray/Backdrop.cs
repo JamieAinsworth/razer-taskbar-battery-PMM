@@ -11,8 +11,10 @@ internal static class Backdrop
 {
     private const int Down = 4; // blur at 1/4 resolution: cheap and smooth
 
-    /// <summary>Dark-mode tint alpha needed so white text keeps contrast over a bright backdrop (90th-percentile luminance).</summary>
-    public static int DarkTintAlpha(Bitmap backdrop, int baseAlpha)
+    public const int DarkTintGray = 20, DarkTargetGray = 60, LightTintGray = 243, LightTargetGray = 236;
+
+    /// <summary>Tint alpha needed so text keeps 4.5:1 contrast: judged on the brightest 10% of a dark-mode backdrop or the darkest 10% in light mode.</summary>
+    public static int TintAlpha(Bitmap backdrop, bool dark, int baseAlpha)
     {
         var lum = new List<double>();
         for (var y = 2; y < backdrop.Height; y += Math.Max(1, backdrop.Height / 12))
@@ -23,10 +25,8 @@ internal static class Backdrop
             }
         if (lum.Count == 0) return baseAlpha;
         lum.Sort();
-        var l = lum[(int)(lum.Count * 0.9)];
-        // Tint colour is ~20 grey; target an effective background of at most ~100 (>= 5:1 with white text).
-        var needed = l <= 100 ? 0 : (l - 100) / (l - 20);
-        return Math.Clamp((int)Math.Ceiling(needed * 255), baseAlpha, 235);
+        var l = lum[Math.Clamp((int)(lum.Count * (dark ? 0.9 : 0.1)), 0, lum.Count - 1)];
+        return RazerBattery.Core.GlassContrast.RequiredAlpha(l, dark ? DarkTintGray : LightTintGray, dark ? DarkTargetGray : LightTargetGray, baseAlpha);
     }
 
     /// <summary>Returns the blurred screen content under <paramref name="area"/>, or null if the capture fails.</summary>

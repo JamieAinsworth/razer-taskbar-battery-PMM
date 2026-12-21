@@ -123,7 +123,7 @@ internal sealed class TrayApp : IDisposable
         catch { /* file mid-write or invalid JSON; keep current settings and retry next tick */ }
         var focused = ForegroundProcessName();
         SyncMouseRate(focused);
-        if (DateTime.Now >= PollSchedule.NextDue(_lastPoll, PollInterval(focused), _retryAt)) Poll();
+        if (!_hidBusy && DateTime.Now >= PollSchedule.NextDue(_lastPoll, PollInterval(focused), _retryAt)) Poll(); // scheduled polls never queue behind in-flight work
     }
 
     private DateTime? _retryAt; // asleep-retry deadline, independent of the regular/game interval

@@ -104,8 +104,12 @@ internal sealed class FlyoutForm : Form
 
     private Color _tint = Theme.GlassTint;
 
-    private static Color TintFor(Bitmap? b) =>
-        b is null || !Theme.Dark ? Theme.GlassTint : Color.FromArgb(Backdrop.DarkTintAlpha(b, Theme.GlassTint.A), 20, 20, 20);
+    private static Color TintFor(Bitmap? b)
+    {
+        if (b is null) return Theme.GlassTint;
+        var g = Theme.Dark ? Backdrop.DarkTintGray : Backdrop.LightTintGray;
+        return Color.FromArgb(Backdrop.TintAlpha(b, Theme.Dark, Theme.GlassTint.A), g, g, g);
+    }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {

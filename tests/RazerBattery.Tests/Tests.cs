@@ -440,3 +440,25 @@ public class FullChargeDetectorTests
         Assert.True(d.Update(new BatteryCalibrator(s).Update(new BatteryReading(100, false)).Percent, false));
     }
 }
+
+public class GlassContrastTests
+{
+    private static readonly (int, int, int)[] DarkText = { (255, 255, 255), (205, 205, 205), (255, 153, 164) };
+    private static readonly (int, int, int)[] LightText = { (26, 26, 26), (70, 70, 70), (196, 43, 28) };
+
+    [Theory]
+    [InlineData(0)] [InlineData(128)] [InlineData(255)]
+    public void Dark_tint_keeps_text_readable_over_any_backdrop(double backdrop)
+    {
+        var bg = GlassContrast.Blend(backdrop, 20, GlassContrast.RequiredAlpha(backdrop, 20, 60, 0x25));
+        foreach (var fg in DarkText) Assert.True(GlassContrast.Ratio(fg, (int)Math.Round(bg)) >= 4.5, $"{fg} over {bg}");
+    }
+
+    [Theory]
+    [InlineData(0)] [InlineData(128)] [InlineData(255)]
+    public void Light_tint_keeps_text_readable_over_any_backdrop(double backdrop)
+    {
+        var bg = GlassContrast.Blend(backdrop, 243, GlassContrast.RequiredAlpha(backdrop, 243, 236, 150));
+        foreach (var fg in LightText) Assert.True(GlassContrast.Ratio(fg, (int)Math.Round(bg)) >= 4.5, $"{fg} over {bg}");
+    }
+}
