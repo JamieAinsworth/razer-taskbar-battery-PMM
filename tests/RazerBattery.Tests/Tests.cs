@@ -381,3 +381,84 @@ public class PollingRateProtocolTests
         Assert.Throws<InvalidOperationException>(() => new RazerV4Client(t, busyDelay: TimeSpan.Zero).SetPollingRate(4000, settleMs: 0));
     }
 }
+public class ProfileTests
+{
+    [Theory]
+    [InlineData("Stock", 320, 150)]
+    [InlineData("Mod", 320, 320)]
+    public void StockProfileShowsRawPercent(string profile, double stock, double mod)
+    {
+        var s = new AppSettings { BatteryProfile = profile, StockCapacityMah = stock, ModCapacityMah = mod, FullAtReportedPercent = 67, ScaleToCapacity = true };
+        var c = new BatteryCalibrator(s);
+        foreach (var raw in new[] { 65.0, 66.0, 64.0, 90.0 })
+            Assert.Equal(raw, c.Update(new BatteryReading(raw, false)).Percent);
+    }
+
+    [Fact]
+    public void ModProfileStillCalibrates() =>
+        Assert.NotEqual(65, new BatteryCalibrator(new AppSettings()).Update(new BatteryReading(65, false)).Percent);
+}
+
+public class FullChargeDetectorTests
+{
+    [Fact]
+    public void Fires_when_charging_reaches_full_only_once()
+    {
+        var d = new FullChargeDetector();
+        Assert.False(d.Update(80, true));
+        Assert.True(d.Update(100, true));
+        Assert.False(d.Update(100, true));
+    }
+
+    [Fact]
+    public void Fires_when_charging_stops_near_full_after_a_lower_charging_sample()
+    {
+        var d = new FullChargeDetector();
+        Assert.False(d.Update(96, true));
+        Assert.True(d.Update(100, false));
+    }
+
+    [Fact]
+    public void Rearms_after_discharging_below_threshold()
+    {
+        var d = new FullChargeDetector();
+        d.Update(99, true); d.Update(100, true);
+        Assert.False(d.Update(90, false));
+        Assert.False(d.Update(94, true));
+        Assert.True(d.Update(100, true));
+    }
+
+    [Fact]
+    public void Calibrated_unsmoothed_reading_reaches_full_where_smoothed_display_would_not()
+    {
+        var s = new AppSettings { BatteryProfile = "Mod", FullAtReportedPercent = 100 };
+        var display = new BatteryCalibrator(s);
+        display.Update(new BatteryReading(96, true));
+        Assert.True(display.Update(new BatteryReading(100, false)).Percent < 99);
+        var d = new FullChargeDetector();
+        d.Update(new BatteryCalibrator(s).Update(new BatteryReading(96, true)).Percent, true);
+        Assert.True(d.Update(new BatteryCalibrator(s).Update(new BatteryReading(100, false)).Percent, false));
+    }
+}
+
+public class GlassContrastTests
+{
+    private static readonly (int, int, int)[] DarkText = { (255, 255, 255), (205, 205, 205), (255, 153, 164) };
+    private static readonly (int, int, int)[] LightText = { (26, 26, 26), (70, 70, 70), (196, 43, 28) };
+
+    [Theory]
+    [InlineData(0)] [InlineData(128)] [InlineData(255)]
+    public void Dark_tint_keeps_text_readable_over_any_backdrop(double backdrop)
+    {
+        var bg = GlassContrast.Blend(backdrop, 20, GlassContrast.RequiredAlpha(backdrop, 20, 60, 0x25));
+        foreach (var fg in DarkText) Assert.True(GlassContrast.Ratio(fg, (int)Math.Round(bg)) >= 4.5, $"{fg} over {bg}");
+    }
+
+    [Theory]
+    [InlineData(0)] [InlineData(128)] [InlineData(255)]
+    public void Light_tint_keeps_text_readable_over_any_backdrop(double backdrop)
+    {
+        var bg = GlassContrast.Blend(backdrop, 243, GlassContrast.RequiredAlpha(backdrop, 243, 236, 150));
+        foreach (var fg in LightText) Assert.True(GlassContrast.Ratio(fg, (int)Math.Round(bg)) >= 4.5, $"{fg} over {bg}");
+    }
+}

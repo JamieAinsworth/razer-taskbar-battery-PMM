@@ -18,15 +18,27 @@ internal static class Program
             f.UpdateState(new CalibratedBattery(67, 100, false, TimeSpan.FromMinutes(95)), 4000, null);
             f.Show(); Application.DoEvents();
             using (var bmp = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height)); bmp.Save(args[1] + "\\fly.png"); }
+            // Live capture of the real screen (includes the acrylic backdrop, which DrawToBitmap can't see).
+            f.ShowNearTray(); Application.DoEvents(); Thread.Sleep(800); Application.DoEvents();
+            using (var live = new Bitmap(f.Width, f.Height)) { using var lg = Graphics.FromImage(live); lg.CopyFromScreen(f.Location, Point.Empty, f.Size); live.Save(args[1] + "\\fly-live.png"); }
             var s = new AppSettings(); s.MouseRateRules.Add(new MouseRateRule { Process = "cs2", Hz = 8000 });
             var r = new RulesForm(s, () => { });
-            r.Show(); Application.DoEvents();
-            using (var bmp = new Bitmap(r.Width, r.Height)) { r.DrawToBitmap(bmp, new Rectangle(0, 0, r.Width, r.Height)); bmp.Save(args[1] + "\\rules.png"); }
+            r.TopMost = true; r.Show(); Application.DoEvents(); Thread.Sleep(1000); Application.DoEvents();
+            using (var bmp = new Bitmap(r.Width, r.Height)) { using var rg = Graphics.FromImage(bmp); rg.CopyFromScreen(r.Location, Point.Empty, r.Size); bmp.Save(args[1] + "\\rules.png"); }
             return;
         }
         using var mutex = new Mutex(true, "RazerBatteryTray.SingleInstance", out var isNew);
         if (!isNew) return;
         ApplicationConfiguration.Initialize();
+        // UI-thread exceptions are logged and survived. Worker-thread entry points catch their own exceptions;
+        // the AppDomain hook below is only a last-chance diagnostic and cannot keep the process alive.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => TrayApp.WriteDiag("UI exception: " + e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => TrayApp.WriteDiag("FATAL: " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { TrayApp.WriteDiag("Task exception: " + e.Exception); e.SetObserved(); };
+        TrayApp.WriteDiag($"start pid {Environment.ProcessId}");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => TrayApp.WriteDiag("exit (process ending normally)");
+        Microsoft.Win32.SystemEvents.SessionEnding += (_, e) => TrayApp.WriteDiag($"session ending: {e.Reason}");
         using var app = new TrayApp();
         Application.Run();
     }
@@ -47,15 +59,24 @@ internal sealed class TrayApp : IDisposable
     private readonly RazerSession _session;
 
     // Underlying HID errors (with HRESULT) for diagnosing intermittent link problems; trimmed when large.
-    private static void WriteDiag(string message)
+    private static readonly object DiagLock = new();
+
+    internal static void WriteDiag(string message)
     {
         try
+        {
+            lock (DiagLock) { WriteDiagLocked(message); }
+        }
+        catch { /* diagnostics must never break the app */ }
+    }
+
+    private static void WriteDiagLocked(string message)
+    {
         {
             var info = new FileInfo(DiagPath);
             if (info.Exists && info.Length > 256 * 1024) File.Delete(DiagPath);
             File.AppendAllText(DiagPath, $"{DateTime.Now:o} {message}{Environment.NewLine}");
         }
-        catch { /* diagnostics must never break the app */ }
     }
 
     private readonly NotifyIcon _icon = new() { Visible = true };
@@ -67,6 +88,9 @@ internal sealed class TrayApp : IDisposable
 
     private DateTime _lastPoll = DateTime.MinValue;
     private string? _lastText;
+    private BatteryReading? _lastReading; // last raw device reading, re-mapped when the profile changes
+    private string? _staleWhy; // set while the last device read failed
+    private bool _pollPending; // a poll was requested while device work was busy
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -100,7 +124,7 @@ internal sealed class TrayApp : IDisposable
         catch { /* file mid-write or invalid JSON; keep current settings and retry next tick */ }
         var focused = ForegroundProcessName();
         SyncMouseRate(focused);
-        if (DateTime.Now >= PollSchedule.NextDue(_lastPoll, PollInterval(focused), _retryAt)) Poll();
+        if (!_hidBusy && DateTime.Now >= PollSchedule.NextDue(_lastPoll, PollInterval(focused), _retryAt)) Poll(); // scheduled polls never queue behind in-flight work
     }
 
     private DateTime? _retryAt; // asleep-retry deadline, independent of the regular/game interval
@@ -126,6 +150,7 @@ internal sealed class TrayApp : IDisposable
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Refresh now", null, (_, _) => Poll());
+        BuildProfileMenu(menu);
         BuildRateMenu(menu);
         menu.Items.Add("Game rules...", null, (_, _) => ManageRules());
         menu.Items.Add("Edit settings.json", null, (_, _) => Process.Start(new ProcessStartInfo(SettingsPath) { UseShellExecute = true }));
@@ -155,6 +180,48 @@ internal sealed class TrayApp : IDisposable
     private int? _baselineHz; // rate before a game rule took over
     private string? _rateError;
     private DateTime _nextRateAttempt = DateTime.MinValue;
+
+    private readonly ToolStripMenuItem _stockItem = new("Stock battery (no calibration)");
+    private readonly ToolStripMenuItem _modItem = new("150 mAh mod (calibrated)");
+
+    private void BuildProfileMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Battery profile");
+        _stockItem.Click += (_, _) => SetProfile("Stock");
+        _modItem.Click += (_, _) => SetProfile("Mod");
+        parent.DropDownItems.AddRange(new ToolStripItem[] { _stockItem, _modItem });
+        parent.DropDownOpening += (_, _) => RefreshProfileMenu();
+        menu.Items.Add(parent);
+        RefreshProfileMenu();
+    }
+
+    private void RefreshProfileMenu()
+    {
+        _stockItem.Checked = _settings.IsStockProfile;
+        _modItem.Checked = !_settings.IsStockProfile;
+    }
+
+    private void SetProfile(string profile)
+    {
+        _settings.BatteryProfile = profile;
+        if (profile == "Mod" && _settings.ModCapacityMah == _settings.StockCapacityMah)
+            _icon.ShowBalloonTip(3000, "Razer battery", "modCapacityMah equals stockCapacityMah, so no calibration is applied. Edit settings.json.", ToolTipIcon.Info);
+        try { _settings.Save(SettingsPath); _settingsStamp = File.GetLastWriteTimeUtc(SettingsPath); }
+        catch (Exception ex) { _icon.ShowBalloonTip(3000, "Razer battery", $"Could not save settings: {ex.Message}", ToolTipIcon.Warning); }
+        _calibrator = new BatteryCalibrator(_settings);
+        RefreshProfileMenu();
+        // Re-map the cached raw reading right away (keeping any stale marker), then refresh from the device.
+        if (_lastReading is { } cached)
+        {
+            var res = _calibrator.Update(cached);
+            var text = $"Razer Viper V4 Pro: {res.Percent:0}% ({res.Detail()})";
+            Show(res.Percent.ToString("0"), ColorFor(res), _staleWhy is null ? text : $"{text} - stale ({_staleWhy})", res.Charging);
+            _lastText = text;
+            _lastResult = res;
+            _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
+        }
+        Poll();
+    }
 
     private void BuildRateMenu(ContextMenuStrip menu)
     {
@@ -190,7 +257,7 @@ internal sealed class TrayApp : IDisposable
         // Clicking the icon deactivates (hides) the flyout first; don't immediately reopen it.
         if (DateTime.Now - _flyoutHiddenAt < TimeSpan.FromMilliseconds(300)) return;
         _flyout?.Dispose();
-        _flyout = new FlyoutForm(SetDefaultRate, ManageRules);
+        _flyout = new FlyoutForm(SetDefaultRate, ManageRules, _settings.FlyoutBottomMargin);
         _flyout.FormClosed += (_, _) => { _flyoutHiddenAt = DateTime.Now; _flyout = null; };
         _flyout.UpdateState(_lastResult, _currentHz, _rateError);
         _flyout.ShowNearTray();
@@ -237,9 +304,24 @@ internal sealed class TrayApp : IDisposable
         var ui = SynchronizationContext.Current!;
         _hidTask = Task.Run(() =>
         {
+            // Nothing may escape this task body: an unhandled exception on a worker thread would end the process.
             Exception? error = null;
             try { work(); } catch (Exception ex) { error = ex; }
-            ui.Post(_ => { _hidBusy = false; done(error); }, null);
+            try
+            {
+                ui.Post(_ =>
+                {
+                    _hidBusy = false;
+                    try { done(error); }
+                    catch (Exception ex) { WriteDiag("HID completion failed: " + ex); }
+                    try { if (_pollPending && !_hidBusy) { _pollPending = false; Poll(); } }
+                    catch (Exception ex) { WriteDiag("Queued poll failed: " + ex); }
+                }, null);
+            }
+            catch (Exception ex)
+            {
+                WriteDiag("Could not post HID completion: " + ex);
+            }
         });
     }
 
@@ -314,7 +396,9 @@ internal sealed class TrayApp : IDisposable
     // The HID read can take seconds, so it runs off the UI thread and the result is applied back on it.
     private void Poll()
     {
-        if (_exiting || _hidBusy) return;
+        if (_exiting) return;
+        if (_hidBusy) { _pollPending = true; return; }
+        _pollPending = false;
         _lastPoll = DateTime.Now;
         _retryAt = null;
         BatteryReading? reading = null;
@@ -333,12 +417,16 @@ internal sealed class TrayApp : IDisposable
             if (!asleep) WriteDiag($"battery read failed: {(error is null ? "no reading" : RazerSession.Describe(error))}");
             if (_lastText is null) Show(asleep ? "--" : "!", Color.Gray, asleep ? "Mouse not responding (asleep or out of range)" : $"Battery read failed: {error?.Message}");
             else _icon.Text = $"{_lastText} - stale ({why})".Truncate(127);
+            _staleWhy = why;
             return;
         }
         _retryAt = null;
+        _staleWhy = null;
         var result = _calibrator.Update(reading);
         var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
-        Show(result.Percent.ToString("0"), ColorFor(result), text);
+        Show(result.Percent.ToString("0"), ColorFor(result), text, result.Charging);
+        NotifyIfFull(reading);
+        _lastReading = reading;
         _lastText = text;
         _lastResult = result;
         _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
@@ -347,6 +435,16 @@ internal sealed class TrayApp : IDisposable
             try { File.AppendAllText(LogPath, BatteryLog.Line(DateTime.Now, reading.RawPercent, result.Percent, reading.Charging)); }
             catch (Exception logEx) { _icon.Text = $"{text} (log failed: {logEx.Message})".Truncate(127); }
         }
+    }
+
+    private readonly FullChargeDetector _fullCharge = new();
+
+    // Fires once per charge: at 100% while charging, or when charging stops near full.
+    // Judged on a freshly calibrated (unsmoothed) reading so the display's never-climb clamp can't hide completion.
+    private void NotifyIfFull(BatteryReading reading)
+    {
+        var r = new BatteryCalibrator(_settings).Update(reading);
+        if (_fullCharge.Update(r.Percent, r.Charging) && _settings.NotifyWhenFull) _icon.ShowBalloonTip(5000, "Razer battery", "Mouse is fully charged.", ToolTipIcon.Info);
     }
 
     // If a game override is still active when we quit, put the mouse back to the default/baseline rate.
@@ -364,18 +462,18 @@ internal sealed class TrayApp : IDisposable
     private static Color ColorFor(CalibratedBattery b) =>
         b.Charging ? Color.DodgerBlue : b.Percent <= 15 ? Color.IndianRed : b.Percent <= 35 ? Color.Orange : Color.LimeGreen;
 
-    private void Show(string label, Color color, string tooltip)
+    private void Show(string label, Color color, string tooltip, bool charging = false)
     {
         _icon.Text = tooltip.Length > 127 ? tooltip[..127] : tooltip; // NotifyIcon tooltip limit
         var old = _currentIcon;
-        _currentIcon = Render(label, color);
+        _currentIcon = Render(label, color, charging);
         _icon.Icon = _currentIcon;
         old?.Dispose();
     }
 
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr handle);
 
-    private static Icon Render(string label, Color color)
+    internal static Icon Render(string label, Color color, bool charging = false)
     {
         const int size = 32;
         using var bmp = new Bitmap(size, size);
@@ -386,7 +484,7 @@ internal sealed class TrayApp : IDisposable
             // Battery glyph: outline + terminal cap, filled in proportion to the level, number on top.
             var level = int.TryParse(label, out var pct) ? Math.Clamp(pct, 0, 100) / 100f : 0f;
             using var outline = new Pen(Color.White, 2f);
-            using var fill = new SolidBrush(Color.FromArgb(235, 235, 235));
+            using var fill = new SolidBrush(charging ? Color.FromArgb(46, 204, 64) : Color.FromArgb(235, 235, 235));
             g.FillRectangle(Brushes.White, 12, 1, 8, 4);
             var body = new Rectangle(7, 4, 18, 26);
             var inner = body.Height - 3;

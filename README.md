@@ -36,7 +36,7 @@ Close Synapse if the mouse does not respond (it may hold the interface). Right-c
 Tray menu **Mouse polling rate** lists 1000 / 2000 / 4000 / 8000 Hz with the mouse's current rate checked (read from the mouse at startup). Picking one sets it immediately and saves it as `MousePollingHz`, the default. `MouseRateRules` map game processes to a rate that applies while that process is focused (first match wins), so a listed game overrides the menu choice only while it has focus; switching away returns to the default. The focused window is checked every 2 s and `settings.json` edits are picked up live. `Process` is the exe name without path (case-insensitive, `.exe` optional, `*` wildcards; see Task Manager > Details). The mouse is only contacted when the wanted rate differs from the current one; on failure (asleep, out of range, Synapse busy) the error shows in the menu and it retries every 15 s.
 Left-click the tray icon for a Windows 11 style flyout (follows light/dark theme and accent colour, rounded corners) sitting just above the taskbar at the bottom-right showing the calibrated battery % (with raw %, charging state and runtime estimate) and 1000/2000/4000/8000 Hz buttons (current rate highlighted; clicking one applies it immediately and saves it as the default). It closes when it loses focus. Right-click keeps the menu (refresh, settings, startup, exit).
 
-**Choosing games:** use "Choose games that override the rate..." in the flyout (or right-click > Game rules...) to open a window listing running apps with visible windows (filterable, Refresh to rescan). Select an app, pick a polling rate and press Add rule (or double-click); adding an app that already has a rule updates its rate. Remove rules on the right. Changes are saved to `MouseRateRules` and applied immediately.
+**Choosing games:** use "Configure applications" in the flyout (or right-click > Game rules...) to open a window listing running apps with visible windows (filterable, Refresh to rescan). Select an app, pick a polling rate and press Add rule (or double-click); adding an app that already has a rule updates its rate. Remove rules on the right. Changes are saved to `MouseRateRules` and applied immediately.
 
 **When rules apply (like VibranceGUI):** a rule's rate is set only while that app is the focused (foreground) window. As soon as focus leaves it, the rate from before the game is restored (or `MousePollingHz` if you set one). With no `MousePollingHz` and no game focused, the mouse is never touched. The rules window also has Browse... to add a game by its .exe.
 
@@ -65,5 +65,21 @@ The flyout and game picker follow the Windows light/dark setting with Windows 11
 
 ## Troubleshooting
 
-HID access is serialised and retried (3 attempts, fresh handle each time). If the mouse is asleep or the link glitches, the tray keeps the last reading and marks the tooltip `stale` instead of showing an error. Underlying errors (with HRESULT) are appended to `hid-errors.log` next to the exe.
+HID access is serialised and retried (3 attempts, fresh handle each time). If the mouse is asleep or the link glitches, the tray keeps the last reading and marks the tooltip `stale` instead of showing an error. Underlying errors (with HRESULT) are appended to `hid-errors.log` next to the exe. Exceptions on the UI thread and in the HID worker are logged and the app keeps running; a truly fatal error (e.g. an unhandled exception on another thread, or the process being killed externally) cannot be survived, but `FATAL` is logged when possible, and `start`/`exit` lines show whether the last run ended normally.
 
+
+## Launching on demand
+
+Run `powershell -ExecutionPolicy Bypass -File scripts\Install-Shortcut.ps1` after a Release build to create `Razer Battery Tray` shortcuts on the Desktop and in the Start Menu (search for it in Start). Pass `-Exe <path>` for a published build. The app is single-instance, so launching it again is harmless.
+
+## Battery profile (stock vs mod cell)
+
+Right-click the tray icon > **Battery profile** > *Stock battery (no calibration)* or *150 mAh mod (calibrated)*. The choice is saved as `batteryProfile` (`Stock` or `Mod`) in `settings.json` and applies immediately. Stock shows exactly the percentage the mouse reports (no remap, curve or smoothing). Stock is also used automatically whenever `modCapacityMah` equals `stockCapacityMah`. Default is `Mod`.
+
+## Flyout position and backdrop
+
+The flyout is placed using the full monitor bounds (not the working area), centred on the tray icon click and clamped to the screen, with `flyoutBottomMargin` pixels (default 60 at 100% scaling, DPI-scaled) above the bottom edge. This keeps it clear of an auto-hidden taskbar or one hidden by a Windhawk mod. The backdrop mimics the Windhawk Windows 11 Start menu styler (`WindhawkBlur BlurAmount=25`, tint `#25323232`): when the flyout opens, the screen behind it is captured, blurred and drawn under a light tint, with translucent white button fills and thin light borders. Because it is self-rendered it works even when Windows' *Transparency effects* setting is off; the blur is a snapshot taken at open time. Light theme uses a lighter tint. `--snapshot <dir>` also writes `fly-live.png`, a real screen capture of the flyout.
+
+While the mouse is charging, the tray icon fills the battery glyph green instead of white.
+
+A balloon notification ("Mouse is fully charged.") appears once per charge when the battery reaches 100%; set "notifyWhenFull": false in settings.json to disable it.

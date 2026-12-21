@@ -14,15 +14,19 @@ internal sealed class FlyoutForm : Form
 
     private int S(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
 
-    public FlyoutForm(Action<int> onRatePicked, Action onManageRules)
+    private readonly int _bottomMargin;
+    private Bitmap? _backdrop; // blurred copy of the screen behind the flyout
+
+    public FlyoutForm(Action<int> onRatePicked, Action onManageRules, int bottomMargin = 60)
     {
+        _bottomMargin = Math.Max(0, bottomMargin);
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         BackColor = Theme.Bg;
         ForeColor = Theme.Fg;
-        Font = Theme.Text(9.5f);
+        Font = Theme.Text(10f);
         Padding = new Padding(S(20));
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -32,7 +36,7 @@ internal sealed class FlyoutForm : Form
         {
             var l = new Label
             {
-                Text = text, ForeColor = color, Font = font ?? Font, AutoSize = false, Width = width,
+                Text = text, ForeColor = color, Font = font ?? Font, AutoSize = false, Width = width, BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.TopCenter, Margin = new Padding(0, top, 0, 0),
             };
             Fit(l);
@@ -41,12 +45,12 @@ internal sealed class FlyoutForm : Form
 
         _percent = Make("--", Theme.Fg, Theme.Display(32));
         _state = Make("", Theme.Sub);
-        _status = Make("", Theme.Bad, Theme.Text(9f), S(8));
+        _status = Make("", Theme.Bad, Theme.Text(10f), S(8));
         _bar.Width = width;
         _bar.Margin = new Padding(0, S(8), 0, S(8));
 
-        var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Theme.Bg };
-        panel.Controls.Add(Make("Razer Viper V4 Pro", Theme.Sub, Theme.Text(9f)));
+        var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = Color.Transparent };
+        panel.Controls.Add(Make("Razer Viper V4 Pro", Theme.Sub, Theme.Text(10f)));
 
         panel.Controls.Add(_percent);
         panel.Controls.Add(_state);
@@ -56,7 +60,7 @@ internal sealed class FlyoutForm : Form
         var row = new TableLayoutPanel
         {
             ColumnCount = MouseRates.MenuRates.Length, RowCount = 1, Width = width, Height = S(36),
-            Margin = new Padding(0, S(8), 0, 0), BackColor = Theme.Bg,
+            Margin = new Padding(0, S(8), 0, 0), BackColor = Color.Transparent,
         };
         for (var i = 0; i < row.ColumnCount; i++) row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / row.ColumnCount));
         foreach (var hz in MouseRates.MenuRates)
@@ -70,7 +74,7 @@ internal sealed class FlyoutForm : Form
         panel.Controls.Add(row);
         panel.Controls.Add(_status);
 
-        var rules = new FluentButton { Text = "Choose games...", Width = width, Height = S(36), Margin = new Padding(0, S(16), 0, 0) };
+        var rules = new FluentButton { Text = "Configure applications", Width = width, Height = S(36), Margin = new Padding(0, S(16), 0, 0) };
         rules.Click += (_, _) => onManageRules();
         panel.Controls.Add(rules);
         panel.Location = new Point(S(20), S(20));
@@ -98,10 +102,27 @@ internal sealed class FlyoutForm : Form
         Theme.ApplyWindowChrome(Handle);
     }
 
+    private Color _tint = Theme.GlassTint;
+
+    private static Color TintFor(Bitmap? b)
+    {
+        if (b is null) return Theme.GlassTint;
+        var g = Theme.Dark ? Backdrop.DarkTintGray : Backdrop.LightTintGray;
+        return Color.FromArgb(Backdrop.TintAlpha(b, Theme.Dark, Theme.GlassTint.A), g, g, g);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        if (_backdrop is null) return;
+        e.Graphics.DrawImageUnscaled(_backdrop, 0, 0);
+        using var tint = new SolidBrush(_tint);
+        e.Graphics.FillRectangle(tint, ClientRectangle);
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var pen = new Pen(Theme.Border);
+        using var pen = new Pen(_backdrop is not null ? Color.FromArgb(60, 255, 255, 255) : Theme.Border);
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 
@@ -119,14 +140,32 @@ internal sealed class FlyoutForm : Form
         foreach (var l in new[] { _percent, _state, _status }) Fit(l);
     }
 
-    /// <summary>Bottom-right of the working area, i.e. just above the taskbar like Windows' own flyouts.</summary>
+    /// <summary>
+    /// Anchored at the tray icon's x with a fixed gap above the screen bottom. Uses the full monitor bounds, not the
+    /// working area, so it still clears the taskbar when that is auto-hidden or hidden by a tool.
+    /// </summary>
     public void ShowNearTray()
     {
+        Opacity = 0; // invisible while the screen behind is captured
         Show();
-        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        var margin = S(12);
-        Location = new Point(area.Right - Width - margin, area.Bottom - Height - margin);
+        var cursor = Cursor.Position;
+        var bounds = Screen.FromPoint(cursor).Bounds;
+        var edge = S(12);
+        var x = Math.Clamp(cursor.X - Width / 2, bounds.Left + edge, Math.Max(bounds.Left + edge, bounds.Right - Width - edge));
+        var y = Math.Max(bounds.Top + edge, bounds.Bottom - Height - S(_bottomMargin));
+        Location = new Point(x, y);
+        _backdrop?.Dispose();
+        _backdrop = Backdrop.Capture(new Rectangle(x, y, Width, Height), bounds, S(60), 25f * DeviceDpi / 96f);
+        _tint = TintFor(_backdrop);
+        Opacity = 1;
+        Invalidate(true);
         Activate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _backdrop?.Dispose();
+        base.Dispose(disposing);
     }
 
     protected override void OnDeactivate(EventArgs e)
