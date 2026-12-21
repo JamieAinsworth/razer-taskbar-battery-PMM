@@ -21,6 +21,7 @@ internal static class Program
             // Live capture of the real screen (includes the acrylic backdrop, which DrawToBitmap can't see).
             f.ShowNearTray(); Application.DoEvents(); Thread.Sleep(800); Application.DoEvents();
             using (var live = new Bitmap(f.Width, f.Height)) { using var lg = Graphics.FromImage(live); lg.CopyFromScreen(f.Location, Point.Empty, f.Size); live.Save(args[1] + "\\fly-live.png"); }
+            using (var sheet = new Bitmap(260, 70)) { using var sg = Graphics.FromImage(sheet); sg.Clear(Color.FromArgb(40, 40, 40)); var ix = 6; foreach (var ch in new[] { false, true }) foreach (var p in new[] { "20", "74" }) { using var ic = TrayApp.Render(p, Color.Lime, ch); sg.DrawImage(ic.ToBitmap(), new Rectangle(ix, 6, 56, 56)); ix += 64; } sheet.Save(args[1] + "\\icons.png"); }
             var s = new AppSettings(); s.MouseRateRules.Add(new MouseRateRule { Process = "cs2", Hz = 8000 });
             var r = new RulesForm(s, () => { });
             r.Show(); Application.DoEvents();
@@ -379,7 +380,7 @@ internal sealed class TrayApp : IDisposable
         _retryAt = null;
         var result = _calibrator.Update(reading);
         var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
-        Show(result.Percent.ToString("0"), ColorFor(result), text);
+        Show(result.Percent.ToString("0"), ColorFor(result), text, result.Charging);
         _lastText = text;
         _lastResult = result;
         _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
@@ -405,18 +406,18 @@ internal sealed class TrayApp : IDisposable
     private static Color ColorFor(CalibratedBattery b) =>
         b.Charging ? Color.DodgerBlue : b.Percent <= 15 ? Color.IndianRed : b.Percent <= 35 ? Color.Orange : Color.LimeGreen;
 
-    private void Show(string label, Color color, string tooltip)
+    private void Show(string label, Color color, string tooltip, bool charging = false)
     {
         _icon.Text = tooltip.Length > 127 ? tooltip[..127] : tooltip; // NotifyIcon tooltip limit
         var old = _currentIcon;
-        _currentIcon = Render(label, color);
+        _currentIcon = Render(label, color, charging);
         _icon.Icon = _currentIcon;
         old?.Dispose();
     }
 
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr handle);
 
-    private static Icon Render(string label, Color color)
+    internal static Icon Render(string label, Color color, bool charging = false)
     {
         const int size = 32;
         using var bmp = new Bitmap(size, size);
@@ -434,6 +435,14 @@ internal sealed class TrayApp : IDisposable
             var h = (int)Math.Round(inner * level);
             g.FillRectangle(fill, body.X + 2, body.Y + 2 + inner - h, body.Width - 3, h);
             g.DrawRectangle(outline, body);
+            if (charging)
+            {
+                // Lightning bolt: green fill with a dark edge so it reads on both the filled and empty parts.
+                var bolt = new PointF[] { new(17, 6), new(10, 18), new(15, 18), new(13, 28), new(22, 15), new(17, 15), new(19, 6) };
+                using var edge = new Pen(Color.FromArgb(30, 30, 30), 2f) { LineJoin = LineJoin.Round };
+                g.DrawPolygon(edge, bolt);
+                g.FillPolygon(Brushes.LimeGreen, bolt);
+            }
         }
         var handle = bmp.GetHicon();
         try { return (Icon)Icon.FromHandle(handle).Clone(); }
