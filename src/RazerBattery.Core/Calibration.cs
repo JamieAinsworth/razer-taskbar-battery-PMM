@@ -34,6 +34,9 @@ public sealed class AppSettings
     /// </summary>
     public List<double[]>? Curve { get; set; } = new() { new[] { 0.0, 0.0 }, new[] { 8.0, 0.0 }, new[] { 100.0, 100.0 } };
 
+    /// <summary>Show a notification once when the battery finishes charging.</summary>
+    public bool NotifyWhenFull { get; set; } = true;
+
     /// <summary>Exponential smoothing factor 0..1 (1 = no smoothing).</summary>
     public double SmoothingAlpha { get; set; } = 0.5;
 

@@ -380,6 +380,7 @@ internal sealed class TrayApp : IDisposable
         var result = _calibrator.Update(reading);
         var text = $"Razer Viper V4 Pro: {result.Percent:0}% ({result.Detail()})";
         Show(result.Percent.ToString("0"), ColorFor(result), text, result.Charging);
+        NotifyIfFull(result);
         _lastText = text;
         _lastResult = result;
         _flyout?.UpdateState(_lastResult, _currentHz, _rateError);
@@ -388,6 +389,19 @@ internal sealed class TrayApp : IDisposable
             try { File.AppendAllText(LogPath, BatteryLog.Line(DateTime.Now, reading.RawPercent, result.Percent, reading.Charging)); }
             catch (Exception logEx) { _icon.Text = $"{text} (log failed: {logEx.Message})".Truncate(127); }
         }
+    }
+
+    private bool _fullNotified;
+
+    // Fires once per charge: at 100% while charging, or when charging stops near full.
+    private void NotifyIfFull(CalibratedBattery r)
+    {
+        var wasCharging = _lastResult?.Charging == true;
+        if (r.Percent < 95 || (r.Charging && !wasCharging && r.Percent < 99.5)) _fullNotified = false;
+        var full = (r.Charging && r.Percent >= 99.5) || (wasCharging && !r.Charging && r.Percent >= 97);
+        if (!full || _fullNotified) return;
+        _fullNotified = true;
+        if (_settings.NotifyWhenFull) _icon.ShowBalloonTip(5000, "Razer battery", "Mouse is fully charged.", ToolTipIcon.Info);
     }
 
     // If a game override is still active when we quit, put the mouse back to the default/baseline rate.
