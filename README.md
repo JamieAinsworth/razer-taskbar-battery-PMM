@@ -67,7 +67,7 @@ The flyout and game picker follow the Windows light/dark setting with Windows 11
 
 ## Troubleshooting
 
-HID access is serialised and retried (3 attempts, fresh handle each time). If the mouse is asleep or the link glitches, the tray keeps the last reading and marks the tooltip `stale` instead of showing an error. Underlying errors (with HRESULT) are appended to `hid-errors.log` next to the exe.
+HID access is serialised and retried (3 attempts, fresh handle each time). If the mouse is asleep or the link glitches, the tray keeps the last reading and marks the tooltip `stale` instead of showing an error. Underlying errors (with HRESULT) are appended to `hid-errors.log` next to the exe. Exceptions on the UI thread and in the HID worker are logged and the app keeps running; a truly fatal error (e.g. an unhandled exception on another thread, or the process being killed externally) cannot be survived, but `FATAL` is logged when possible, and `start`/`exit` lines show whether the last run ended normally.
 
 
 ## Launching on demand

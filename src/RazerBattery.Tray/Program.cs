@@ -30,7 +30,8 @@ internal static class Program
         using var mutex = new Mutex(true, "RazerBatteryTray.SingleInstance", out var isNew);
         if (!isNew) return;
         ApplicationConfiguration.Initialize();
-        // A stray exception must not silently take the tray icon away; log it and keep running.
+        // UI-thread exceptions are logged and survived. Worker-thread entry points catch their own exceptions;
+        // the AppDomain hook below is only a last-chance diagnostic and cannot keep the process alive.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => TrayApp.WriteDiag("UI exception: " + e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => TrayApp.WriteDiag("FATAL: " + e.ExceptionObject);
@@ -303,14 +304,24 @@ internal sealed class TrayApp : IDisposable
         var ui = SynchronizationContext.Current!;
         _hidTask = Task.Run(() =>
         {
+            // Nothing may escape this task body: an unhandled exception on a worker thread would end the process.
             Exception? error = null;
             try { work(); } catch (Exception ex) { error = ex; }
-            ui.Post(_ =>
+            try
             {
-                _hidBusy = false;
-                done(error);
-                if (_pollPending && !_hidBusy) { _pollPending = false; Poll(); }
-            }, null);
+                ui.Post(_ =>
+                {
+                    _hidBusy = false;
+                    try { done(error); }
+                    catch (Exception ex) { WriteDiag("HID completion failed: " + ex); }
+                    try { if (_pollPending && !_hidBusy) { _pollPending = false; Poll(); } }
+                    catch (Exception ex) { WriteDiag("Queued poll failed: " + ex); }
+                }, null);
+            }
+            catch (Exception ex)
+            {
+                WriteDiag("Could not post HID completion: " + ex);
+            }
         });
     }
 
